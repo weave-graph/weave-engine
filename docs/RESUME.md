@@ -3,7 +3,7 @@
 The autonomous Phase A → B → C run ([ROADMAP.md](ROADMAP.md)) was paused by
 the owner on 2026-10-21 to save token quota. This page records the exact state
 and the steps to resume. Design decisions are in [DECISIONS.md](../DECISIONS.md).
-Delete this page, or mark it "Superseded", once the run resumes.
+> **Superseded on 2026-12-31.** This is the October checkpoint, not a current task list. See [the roadmap](ROADMAP.md) and [implementation status](STATUS.md) for active work.
 
 ## Merged
 

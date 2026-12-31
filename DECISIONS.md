@@ -2590,3 +2590,12 @@ vote creates graph-write audit rows: the credential is the final voter's,
 and graph provenance retains the proposer, owner chain and quorum. A pending
 proposal has no graph revision to cite. Reading it is audited as review,
 not as reading published facts.
+
+### 2026-12-31 — B4 and B5 — Pair compiler and service on contract 1.3.0
+
+Both language integration jobs use weave-language `5221b63`. This includes the
+minted-ID fixture correction and a positive control for delegated groups. The
+vendor manifest identifies engine `1925e47`, whose contract is byte-identical
+to the one used by the review service. The historical compatibility harness
+still checks the previous stores and the five new review tables separately.
+These changes do not authorize a new release or close Phase B acceptance.
