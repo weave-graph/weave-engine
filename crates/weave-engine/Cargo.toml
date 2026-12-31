@@ -22,6 +22,7 @@ tempfile = "3"
 [features]
 recovery-testing = []
 browser-image-experiment = []
+change-subscriptions-experiment = []
 
 [[example]]
 name = "browser_image_probe"

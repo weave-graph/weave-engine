@@ -1,6 +1,35 @@
 //! Trusted-host durable dispatch. Registration never executes an artifact.
 use super::*;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "change-subscriptions-experiment")]
+#[path = "change_subscription.rs"]
+mod change_subscription;
+
+// Domain-separated digest of "weave-engine:change-subscription:v1". A default
+// build must not consume an experimental cursor as a whole-graph adapter.
+const CHANGE_ARTIFACT: &str =
+    "sha256:94ec695e5c4012d70bc56ed49a04d303943a332bf84902cc65cb323981a21ff8";
+
+enum PollMode {
+    WholeGraph,
+    #[cfg(feature = "change-subscriptions-experiment")]
+    Changes,
+}
+
+impl PollMode {
+    fn exhausted(&self) -> Result<Option<DispatchEnvelope>> {
+        match self {
+            Self::WholeGraph => Ok(None),
+            #[cfg(feature = "change-subscriptions-experiment")]
+            Self::Changes => Err(err(
+                "E_DEAD_LETTER",
+                "subscription requires explicit replay",
+            )),
+        }
+    }
+}
+
+type Occurrence = (String, String, String, i64);
 type EffectRow = (
     String,
     String,
@@ -225,12 +254,14 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
         }
         Ok(())
     }
-    pub(crate) fn scoped_event(
+    // Matching an occurrence is NOT authorization. The private subscription
+    // path must apply A3 before handing any data to the subscriber.
+    fn matching_occurrence(
         &self,
         manifest: &AdapterManifest,
         id: &str,
-    ) -> Result<Option<(String, String, String, i64)>> {
-        let event: Option<(String, String, String, i64)> = self
+    ) -> Result<Option<Occurrence>> {
+        let event: Option<Occurrence> = self
             .conn
             .query_row(
                 "SELECT graph_id,branch_id,revision,sequence FROM events WHERE event_id=?1",
@@ -248,6 +279,20 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
         {
             return Ok(None);
         }
+        Ok(Some((graph, branch, revision, sequence)))
+    }
+    pub(crate) fn scoped_event(
+        &self,
+        manifest: &AdapterManifest,
+        id: &str,
+    ) -> Result<Option<Occurrence>> {
+        if manifest.artifact_digest == CHANGE_ARTIFACT {
+            return Err(err("E_ADAPTER_BOUND", "use the change subscription API"));
+        }
+        let Some((graph, branch, revision, sequence)) = self.matching_occurrence(manifest, id)?
+        else {
+            return Ok(None);
+        };
         let host = HostContext::new(&manifest.principal, manifest.output_graphs.clone());
         if !self.protected_reference_allowed(&graph, &revision, &host)? {
             return Ok(None);
@@ -268,7 +313,7 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
     /// let _ = engine.poll_adapter("adapter", 123);
     /// ```
     pub fn poll_adapter(&mut self, id: &str) -> Result<Option<DispatchEnvelope>> {
-        self.poll_adapter_boundary(id, None, || {})
+        self.poll_adapter_boundary(id, PollMode::WholeGraph, None, || {})
     }
     /// Polls only durable adapters owned by the fixed host principal and write scope.
     pub fn poll_adapter_for(
@@ -276,7 +321,7 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
         id: &str,
         host: &HostContext,
     ) -> Result<Option<DispatchEnvelope>> {
-        self.poll_adapter_boundary(id, Some(host), || {})
+        self.poll_adapter_boundary(id, PollMode::WholeGraph, Some(host), || {})
     }
     #[cfg(feature = "recovery-testing")]
     pub fn poll_adapter_test_before_circuit_commit_for(
@@ -285,11 +330,12 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
         host: &HostContext,
         before_commit: impl FnOnce(),
     ) -> Result<Option<DispatchEnvelope>> {
-        self.poll_adapter_boundary(id, Some(host), before_commit)
+        self.poll_adapter_boundary(id, PollMode::WholeGraph, Some(host), before_commit)
     }
     fn poll_adapter_boundary(
         &mut self,
         id: &str,
+        mode: PollMode,
         host: Option<&HostContext>,
         before_circuit_commit: impl FnOnce(),
     ) -> Result<Option<DispatchEnvelope>> {
@@ -306,6 +352,20 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
         }
         let now_ms = self.operation_time()?;
         let (manifest, state, mut checkpoint) = self.dispatch_manifest(id)?;
+        let select = match mode {
+            PollMode::WholeGraph if manifest.artifact_digest == CHANGE_ARTIFACT => {
+                return Err(err("E_ADAPTER_BOUND", "use the change subscription API"));
+            }
+            PollMode::WholeGraph => Self::scoped_event,
+            #[cfg(feature = "change-subscriptions-experiment")]
+            PollMode::Changes => {
+                self.require_change_subscription(
+                    &manifest,
+                    host.ok_or_else(|| err("E_HOST_AUTH", "missing subscriber"))?,
+                )?;
+                Self::matching_occurrence
+            }
+        };
         if state != "running" && state != "draining" {
             return Err(err("E_PAUSED", "adapter is not running"));
         }
@@ -322,7 +382,10 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
             status,
         )) = pending
         {
-            if status == "dead_letter" || now_ms < next_at || now_ms < expires {
+            if status == "dead_letter" {
+                return mode.exhausted();
+            }
+            if now_ms < next_at || now_ms < expires {
                 return Ok(None);
             }
             if attempts >= manifest.max_attempts {
@@ -331,7 +394,7 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
                     [id],
                 )?;
                 tx.commit()?;
-                return Ok(None);
+                return mode.exhausted();
             }
             (event, attempts + 1)
         } else {
@@ -347,10 +410,10 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             let mut selected = None;
-            let mut visible_backlog = 0u32;
+            let mut matched_backlog = 0u32;
             for (event, seq) in rows {
-                if self.scoped_event(&manifest, &event)?.is_some() {
-                    visible_backlog += 1;
+                if select(self, &manifest, &event)?.is_some() {
+                    matched_backlog += 1;
                     if selected.is_none() {
                         selected = Some(event)
                     }
@@ -358,7 +421,7 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
                     checkpoint = seq
                 }
             }
-            if visible_backlog > manifest.max_pending_events {
+            if matched_backlog > manifest.max_pending_events {
                 self.conn.execute(
                     "UPDATE dispatch_adapters SET state='paused' WHERE id=?1",
                     [id],
@@ -376,7 +439,7 @@ INSERT OR IGNORE INTO engine_identity VALUES (1,'urn:weave:replica:' || lower(he
             };
             (event, 1)
         };
-        let Some((graph, branch, revision, _)) = self.scoped_event(&manifest, &event_id)? else {
+        let Some((graph, branch, revision, _)) = select(self, &manifest, &event_id)? else {
             return Err(err("E_UNAVAILABLE", "delivery is unavailable"));
         };
         if self.suspend_causal_delivery(id, &event_id)? {

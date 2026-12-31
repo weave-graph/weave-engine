@@ -719,18 +719,11 @@ impl Engine {
         let graph = plan.graph_id.as_str();
         let from = self.bound_revision(graph, &plan.branch_id, &plan.from, host)?;
         let to = self.bound_revision(graph, &plan.branch_id, &plan.to, host)?;
-        let from_source = from
-            .as_deref()
-            .map(|r| self.fact_source(graph, r, host))
-            .transpose()?;
-        let to_source = to
-            .as_deref()
-            .map(|r| self.fact_source(graph, r, host))
-            .transpose()?;
-        let result = self.changes_in(
-            plan,
-            (&from, from_source.as_deref()),
-            (&to, to_source.as_deref()),
+        let result = self.changes_between(
+            graph,
+            from,
+            to,
+            (&plan.entities, &plan.predicates),
             limit,
             host,
         )?;
@@ -782,14 +775,28 @@ impl Engine {
             .collect())
     }
 
-    fn changes_in(
+    /// Internal A3 entry point for already-resolved bounds in an authorized
+    /// transaction. A root commit has an empty parent even at clock zero.
+    pub(crate) fn changes_between(
         &self,
-        plan: &ChangesPlan,
-        from: (&Option<String>, Option<&dyn FactSource>),
-        to: (&Option<String>, Option<&dyn FactSource>),
+        graph: &str,
+        from_revision: Option<String>,
+        to_revision: Option<String>,
+        scope: (&[String], &[String]),
         limit: usize,
         host: &HostContext,
     ) -> Result<QueryResult> {
+        self.require_graph(host, graph, Permission::Read)?;
+        let from_source = from_revision
+            .as_deref()
+            .map(|r| self.fact_source(graph, r, host))
+            .transpose()?;
+        let to_source = to_revision
+            .as_deref()
+            .map(|r| self.fact_source(graph, r, host))
+            .transpose()?;
+        let from = (&from_revision, from_source.as_deref());
+        let to = (&to_revision, to_source.as_deref());
         let sides = [from.1, to.1];
         let read_limit = self.materialization_limit();
         // Keys whose stored content differs between the two states.
@@ -852,8 +859,8 @@ impl Engine {
                 .unwrap_or_default()
         };
         let (before, after) = (values(0), values(1));
-        let entities: BTreeSet<&str> = plan.entities.iter().map(String::as_str).collect();
-        let predicates: BTreeSet<&str> = plan.predicates.iter().map(String::as_str).collect();
+        let entities: BTreeSet<&str> = scope.0.iter().map(String::as_str).collect();
+        let predicates: BTreeSet<&str> = scope.1.iter().map(String::as_str).collect();
         let scopes: Vec<Option<Scope>> = states
             .iter()
             .map(|state| {
@@ -903,7 +910,7 @@ impl Engine {
         let mut input_snapshots = Vec::new();
         for revision in [from.0, to.0].into_iter().flatten() {
             let reference = GraphRef {
-                graph_id: plan.graph_id.clone(),
+                graph_id: graph.to_string(),
                 revision: revision.clone(),
             };
             if !input_snapshots.contains(&reference) {
@@ -920,7 +927,7 @@ impl Engine {
             snapshots: to
                 .0
                 .iter()
-                .map(|r| (plan.graph_id.clone(), r.clone()))
+                .map(|r| (graph.to_string(), r.clone()))
                 .collect(),
             input_snapshots,
             coverage: Coverage::Complete,
