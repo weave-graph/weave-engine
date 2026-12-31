@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real historical compiler/handler state survives atomic runtime schema upgrade."""
-from retention_migration import FACT_STORE_TABLES,CAUSAL_DISPATCH_TABLES,ACTOR_DISPOSITION_TABLES,ACTOR_LIFECYCLE_TABLES,RETENTION_TABLES,LIFECYCLE_TABLES,COMPILED_LIFECYCLE_TABLES,COMPILED_REBUILD_TABLES,RECORDED_ACTOR_TABLES,retention_tables,assert_retention_baseline
+from retention_migration import assert_retention_baseline, tables_added
 from version_profile import store_marker
 import argparse, json, sqlite3, subprocess, tempfile
 from pathlib import Path
@@ -56,17 +56,7 @@ handler {name} revision "1" using Keep {{
   return args,receipt
  done,receipt=populate('HistoricalDone','Empty','EmptyWarnings',True)
  pending,_=populate('HistoricalPending','Installation','Warnings',False)
- new_tables=({'governed_effect_bindings','governed_effect_receipts','governed_effect_context'} if a.old_marker<17 else set())
- if a.old_marker<19<=a.new_marker:new_tables.add('head_observations')
- if a.old_marker<22<=a.new_marker:new_tables|=RETENTION_TABLES
- if a.old_marker<23<=a.new_marker:new_tables|=LIFECYCLE_TABLES
- if a.old_marker<24<=a.new_marker:new_tables|=COMPILED_LIFECYCLE_TABLES
- if a.old_marker<25<=a.new_marker:new_tables|=COMPILED_REBUILD_TABLES
- if a.old_marker<26<=a.new_marker:new_tables|=RECORDED_ACTOR_TABLES
- if a.old_marker<27<=a.new_marker:new_tables|=ACTOR_LIFECYCLE_TABLES
- if a.old_marker<28<=a.new_marker:new_tables|=ACTOR_DISPOSITION_TABLES
- if a.old_marker<29<=a.new_marker:new_tables|=CAUSAL_DISPATCH_TABLES
- if a.old_marker<30<=a.new_marker:new_tables|=FACT_STORE_TABLES
+ new_tables=tables_added(a.old_marker, a.new_marker)
  def snapshot():
   with closing(sqlite3.connect(db)) as c:
    tables={row[0]:row[1] for row in c.execute("SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}

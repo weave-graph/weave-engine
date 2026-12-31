@@ -4,7 +4,7 @@ import argparse
 from contextlib import closing
 import json
 from version_profile import store_marker
-from retention_migration import FACT_STORE_TABLES,CAUSAL_DISPATCH_TABLES,ACTOR_DISPOSITION_TABLES,ACTOR_LIFECYCLE_TABLES,RETENTION_TABLES,LIFECYCLE_TABLES,COMPILED_LIFECYCLE_TABLES,COMPILED_REBUILD_TABLES,RECORDED_ACTOR_TABLES,assert_retention_baseline
+from retention_migration import assert_retention_baseline, assert_review_baseline, tables_added
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -29,14 +29,14 @@ with tempfile.TemporaryDirectory(prefix="weave-migration-") as directory:
     # Retaining modern tables under marker5 is a downgrade, not a legacy store.
     assert_retention_baseline(db,store_marker())
     with closing(sqlite3.connect(db)) as c:
-        for table in sorted(FACT_STORE_TABLES|CAUSAL_DISPATCH_TABLES|RETENTION_TABLES|LIFECYCLE_TABLES|COMPILED_LIFECYCLE_TABLES|COMPILED_REBUILD_TABLES|RECORDED_ACTOR_TABLES|ACTOR_LIFECYCLE_TABLES|ACTOR_DISPOSITION_TABLES):
+        for table in sorted(tables_added(18, store_marker())):
             c.execute('DROP TABLE "'+table+'"')
-        c.execute("DROP TABLE head_observations")
         c.execute("DELETE FROM edge_structures")
         c.execute("PRAGMA user_version=5")
         c.execute("DROP TABLE admission_epochs")
         c.commit()
     run("crash",82)
+    assert_review_baseline(db,5)
     with closing(sqlite3.connect(db)) as c:
         assert c.execute("PRAGMA user_version").fetchone()[0]==5
         assert c.execute("SELECT COUNT(*) FROM edge_structures").fetchone()[0]==0
@@ -44,6 +44,7 @@ with tempfile.TemporaryDirectory(prefix="weave-migration-") as directory:
         assert c.execute("SELECT COUNT(*) FROM revisions").fetchone()[0]==1
         assert c.execute("SELECT COUNT(*) FROM events").fetchone()[0]==1
     assert run("open")==before
+    assert_review_baseline(db,store_marker())
     with closing(sqlite3.connect(db)) as c:
         assert c.execute("PRAGMA user_version").fetchone()[0]==store_marker()
         assert c.execute("SELECT COUNT(*) FROM edge_structures").fetchone()[0]==1

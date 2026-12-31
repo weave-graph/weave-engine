@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Preserve a real historical unknown effect and its separate sink across migration."""
-from retention_migration import FACT_STORE_TABLES,CAUSAL_DISPATCH_TABLES,ACTOR_DISPOSITION_TABLES,ACTOR_LIFECYCLE_TABLES,RETENTION_TABLES,LIFECYCLE_TABLES,COMPILED_LIFECYCLE_TABLES,COMPILED_REBUILD_TABLES,RECORDED_ACTOR_TABLES,retention_tables,assert_retention_baseline
+from retention_migration import assert_retention_baseline, tables_added
 from version_profile import store_marker
 import argparse
 from contextlib import closing
@@ -98,16 +98,7 @@ handler ReferenceRequest revision "1" using Identity {
             assert recorded_history(db) == old_history
             invoke(args.storage, db, 'after_commit', 10, code=83)
             migrated = (args.new_marker, before[1])
-            added = ('head_observations',) if args.old_marker < 19 <= args.new_marker else ()
-            if args.old_marker<22<=args.new_marker: added+=tuple(RETENTION_TABLES)
-            if args.old_marker<23<=args.new_marker: added+=tuple(LIFECYCLE_TABLES)
-            if args.old_marker<24<=args.new_marker: added+=tuple(COMPILED_LIFECYCLE_TABLES)
-            if args.old_marker<25<=args.new_marker: added+=tuple(COMPILED_REBUILD_TABLES)
-            if args.old_marker<26<=args.new_marker: added+=tuple(RECORDED_ACTOR_TABLES)
-            if args.old_marker<27<=args.new_marker: added+=tuple(ACTOR_LIFECYCLE_TABLES)
-            if args.old_marker<28<=args.new_marker: added+=tuple(ACTOR_DISPOSITION_TABLES)
-            if args.old_marker<29<=args.new_marker: added+=tuple(CAUSAL_DISPATCH_TABLES)
-            if args.old_marker<30<=args.new_marker: added+=tuple(sorted(FACT_STORE_TABLES))
+            added = tables_added(args.old_marker, args.new_marker)
             assert_retention_baseline(db,args.new_marker)
             assert snapshot(db, added) == migrated and snapshot(sink) == sink_before
             history = assert_recorded_baselines(db, 10) if 'head_observations' in added else old_history
