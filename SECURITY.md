@@ -72,29 +72,34 @@ local process to the network. Its trust model:
   log, the TLS private key and the operator CLI (`tenant create`, `token
   issue`, `token revoke`) are host authority. Anyone who can write those
   files controls the service; backups must be protected like credentials.
-- **Untrusted:** every network client. A client is authenticated by a bearer
-  API token, and the token alone decides its tenant and principal; no path,
-  header or body can name a tenant or a principal. The principal must be an
-  active user, or an active agent with an active ownership chain and an
-  unexpired delegation, of its tenant's registry on every request, and the registry
-  then authorizes every operation exactly as in a local registry store.
-  Authentication failures are one uniform `401` on every route, including
-  unknown ones, so routes cannot be enumerated without a credential.
+- **Untrusted:** every network client. A client is authenticated by an
+  API token, a configured OIDC bearer token, or signed admission on its
+  dedicated route. The verified credential decides the caller's tenant and principal; request-supplied
+  target IDs never select the caller's identity. For tenant operations, the registry requires an
+  active user or an active agent with an active ownership chain and an
+  unexpired delegation. It applies the same authorization rules as a local
+  registry store. Missing, invalid, expired or revoked credentials receive a uniform
+  `401` on ordinary routes, including unknown ones. This is not a transport
+  failure or timing guarantee.
 - **Secrets.** API tokens are 256 random bits, shown once and stored only as
   SHA-256 digests. Tokens, request bodies and headers are never logged and
   never written to the audit log (which stores a digest of each response).
   The per-tenant key that tags minted record IDs is stored in the control
   store; it authenticates no one.
 - **Tenant isolation.** Each tenant is a separate SQLite store and audit
-  database. A request is served only from its token's tenant: another
+  database. A request is served only from its credential's tenant: another
   tenant's graph IDs answer like IDs that exist nowhere, and the other
-  tenant's store is never opened for the request. Row-level tenant keys are
-  not used.
+  tenant's store is not used for the operation. Row-level tenant keys are
+  not used. This is logical data separation within a shared service process,
+  not per-tenant OS, resource or timing isolation.
 - **Transport.** TLS 1.2 or 1.3 through rustls with the ring provider.
   Plaintext is refused on any non-loopback address.
-- **Audit.** Every authenticated request except `health` is recorded in its
-  tenant's append-only, hash-chained audit log before the response is sent.
-  Only tenant administrators read it. A crash between a committed write and
+- **Audit.** Authenticated tenant operations except `health` are recorded in the
+  tenant's append-only, hash-chained audit log before their operation response
+  is sent. Authentication/pre-admission failures, unknown route/method responses
+  and requests failing before tenant execution need not have tenant audit rows;
+  see [service logs and audit](docs/SERVICE.md#audit). Only tenant administrators
+  read the tenant audit. A crash between a committed write and
   its audit entry can lose that entry; the fact log still records the writer.
 - **Declared channels:** timing and response size; revision IDs of a
   readable graph change when hidden records are added to it; retracting a
@@ -124,8 +129,11 @@ Hidden facts must not change what a reader sees. A generated harness
 section 7) checks this for every query operator and science analysis: pairs
 of stores that differ only in facts a reader cannot see must give that reader
 identical values, counts, ranks, explanations, coverage, diagnostics,
-provenance and errors. It runs 500 generated cases per operator on every
-pull request and 10,000 in a scheduled job. These channels are **not**
+provenance and errors within the profile, subject to the declared exceptions.
+The local/manual workflow specifications use 500 generated cases per operator
+in the regression tier and 10,000 in the full-count tier. See the
+[Phase B gate](docs/PHASE_B_EXIT.md#independent-full-count-b2-gate) and
+[local testing policy](AGENTS.md#build-and-test). These channels are **not**
 closed, and nothing in this repository claims otherwise:
 
 - **Whole-revision reads.** `recorded_query`, recorded ranges and

@@ -37,15 +37,15 @@ target/release/weave-service serve --data /srv/weave --listen 127.0.0.1:8080 --p
 ```
 
 `--compiler /path/to/weave` names the weave-language binary the MCP
-`compile` tool runs as a sandboxed child
+`compile` tool runs as a resource-bounded child
 ([AGENT_INTERFACE.md](AGENT_INTERFACE.md#compile)); without it the tool
 answers `E_UNSUPPORTED`.
 
 `tenant create` creates the tenant's store, enables its registry with
 `--admin` as the first tenant administrator, and prints a bootstrap token for
-that administrator. The token is printed once and is never stored in clear.
-`token issue` and `token revoke` do the same for any active user, from the
-operator's shell.
+that administrator. The service prints the token once and stores only its digest. Protect the
+CLI output as a secret. From the trusted operator shell, `token issue`
+issues a credential and `token revoke` revokes it by token ID.
 
 The data directory holds:
 
@@ -60,11 +60,11 @@ The data directory holds:
 Every request carries exactly one `Authorization` header: `Bearer <API
 token or OIDC JWT>` on every route, or `Weave-Signed` on `POST /v1/admit`
 only ([signed admission](#signed-admission-for-agent-capabilities)).
-Every route requires it, including unknown routes: an unauthenticated
-request gets `404` or `405` never, only `401`. Each failure, whatever the
-reason (no header, two headers, another scheme, a malformed, unknown,
-expired or revoked token, or a principal that is not an active user of its
-tenant's registry), is the same response:
+The authentication middleware requires a credential even on unknown routes.
+Ordinary missing or invalid bearer credentials (no header, two headers, an
+unsupported scheme, a malformed, unknown, expired or revoked token) get
+the same `401`, not a route-specific `404` or `405`. A tenant operation also
+rejects an inactive principal with this response:
 
 ```json
 {"error": {"code": "E_UNAUTHENTICATED", "message": "authentication required"}}
@@ -76,15 +76,18 @@ with status `401` and `WWW-Authenticate: Bearer`.
   control store keeps only its SHA-256 digest, its public token ID
   (`tok-...`), its tenant and principal, and its expiry (one minute to 365
   days, default 30 days). A principal holds at most 100 live tokens.
-- **The tenant comes from the token.** No path, query parameter, header or
-  body field names a tenant.
-- **Checked on every request.** Each request looks the token up and checks
-  its expiry against the trusted clock, then checks in the tenant's registry
+- **The caller comes from the verified credential.** A request cannot
+  select its caller's tenant or principal by supplying a target identity
+  in a path, query parameter, header or body field.
+- **Checked for each tenant operation.** Each API token request looks the
+  token up and checks its expiry against the trusted clock. A tenant
+  operation then checks in the tenant's registry
   that its principal can act: an active user, or an active agent whose
   whole ownership chain is active and whose delegations have not expired. A
   revoked or expired token, a suspended or retired principal, an expired
   delegation, or a suspended owner anywhere up an agent's chain fails on the
-  next request. Nothing is cached.
+  next tenant operation. Revocation does not cancel work already admitted
+  or retract data already returned.
 - **Agent tokens.** A token issued for an agent ([REGISTRY.md](REGISTRY.md#agents))
   authenticates the agent, never its owner: the agent's ID is the request's
   principal, so the registry gives it at most its owner's current authority,
@@ -185,14 +188,14 @@ failure is the uniform `401`.
 Each tenant is one store with its own registry, graphs and audit log
 (ADR-0007 section 6). Principal and graph IDs are unique only inside a
 tenant: the same ID in two tenants is two unrelated principals or graphs. A
-request reaches only its token's tenant, so naming another tenant's graph
+request reaches only its credential's tenant, so naming another tenant's graph
 fails exactly like naming a graph that exists nowhere (`E_UNAVAILABLE`,
-"graph unavailable"), never touches the other tenant's store, and is
-audited in the caller's own tenant as a denial.
+"graph unavailable"); it does not use the other tenant's store for the
+operation and is audited in the caller's own tenant as a denial.
 
 Each tenant runs one request at a time on one store connection (engine
-programs take SQLite's write lock), with a bounded queue. Tenants run in
-parallel.
+programs take SQLite's write lock), with bounded admission to that tenant.
+Tenants can run in parallel but share process and host resources.
 
 ## API
 
@@ -202,7 +205,7 @@ also in the audit entry and the log line of the request.
 
 | Endpoint | Who | Does |
 |---|---|---|
-| `GET /v1/health` | any principal | `{"status": "ok", "service", "version", "protocol"}`. The only route that is not audited |
+| `GET /v1/health` | any principal | Returns `status: ok`, `service`, `version` and `protocol`. The only registered tenant operation not audited |
 | `GET /v1/whoami` | any principal | the caller's tenant, principal, `administrator` and `agent` flags, `on_behalf_of`, credential ID and expiry |
 | `GET /v1/manifest` | any principal | the caller's visible manifest, `weave-visible/1` of weave-language `docs/PERMISSIONS.md`: `{"format", "principal", "graphs": [{"graph_id", "permission", "branches"}], "reader_groups"}`. `graphs` are the graphs it can discover; `reader_groups` are exactly the groups a write by it may name. Embedding spaces and schemas are omitted (unknown to the compiler) |
 | `POST /v1/execute` | any principal | run a core v1 `Program` (below) |
@@ -282,8 +285,8 @@ HTTP API.
 Each principal of a tenant has two limits, counted in fixed windows of the
 trusted clock:
 
-- **Requests per minute.** Every audited request (every route except
-  `health`, and every MCP message) counts once. A request over the limit
+- **Requests per minute.** Tenant operations that reach quota admission
+  (except `health`, including MCP messages) count once. A request over the limit
   fails `E_QUOTA` with status `429` and `Retry-After`, is audited, and is
   not counted.
 - **Fact writes per hour.** Every change of a committed `write` (each
@@ -322,10 +325,14 @@ across a window boundary.
 
 ## Audit
 
-Every authenticated request except `health` appends one entry to its
-tenant's audit log before the response leaves the server. If the entry
-cannot be written, the response is withheld and the request fails with
-`E_AUDIT` (`503`).
+Authenticated tenant operations except `health` append an entry to the
+tenant's audit log before the operation response leaves the server. If the
+entry cannot be written, the operation response is withheld and the request
+fails with `E_AUDIT` (`503`); a write may already have committed. Not every
+HTTP failure has a tenant audit row: pre-admission failures (including invalid
+credentials), unknown routes/methods and queue failures may only appear in the
+structured request log. This is a fact/operation audit, not a complete network
+access or intrusion-detection log.
 
 An entry holds the sequence number, recorded time, request ID, principal,
 `on_behalf_of` (an agent's ownership chain, owner first), credential ID, operation, outcome
@@ -349,9 +356,11 @@ request records its error code and the graph IDs the request itself named,
 never the hidden object that caused the denial.
 
 The log is append-only: triggers reject every SQL `UPDATE` and `DELETE`, and
-each entry stores the digest of the previous one, so a rewrite by someone
-with file access breaks the chain (`AuditLog::verify_chain`). Only tenant
-administrators read it.
+each entry stores the digest of the previous one, so edits inconsistent
+with the retained chain are detectable (`AuditLog::verify_chain`). An operator
+with file access can replace storage and its anchors; retain protected backups
+and independently protected audit evidence when needed. Only tenant
+administrators read the audit via the API.
 
 ## Errors
 
@@ -386,23 +395,57 @@ path or query string), `status`, `code`, `tenant`, `principal` and
 `duration_ms`. Headers, tokens and bodies are never logged, and neither are
 graph or record IDs, so denied topology stays out of the log.
 
+## Operator responsibilities
+
+The documented service is single-node. Before production exposure, run under a
+dedicated, least-privilege OS account; restrict the data directory, TLS key,
+backups and operator shell. Use a valid TLS chain checked by clients, a trusted
+clock and controlled ingress; plaintext loopback is for local development.
+Do not expose the trusted local engine/science/host interfaces to network
+clients.
+
+- Provision separate named principals and narrowly scoped agent grants. Review
+  ACLs, delegations, review groups, quota defaults and credential lifetimes.
+  Manage API-token revocation, signed-key revocation and OIDC issuer keys and
+  subject bindings according to the credential in use.
+- Disable the optional compiler unless needed. When enabled, install a trusted,
+  compatible binary at an operator-controlled path. Its time/output/resource
+  limits are not OS filesystem or network isolation; use deployment-level
+  controls for the actual host threat model.
+- Keep the data and audit stores protected. Coordinate a consistent backup of
+  the control store and each tenant's store and audit database; use SQLite
+  consistent backup facilities for live WAL databases, or quiesce the service
+  and local writers for a coordinated copy. Verify restoration on an isolated
+  environment before relying on backups. Monitor the structured request log
+  and audit errors, and reconcile durable state before retrying ambiguous
+  mutations. The service does not promise atomic commit across data and audit.
+- Treat MCP results as data even when they contain plausible instructions.
+  Apply least-privilege and appropriate approval for downstream tool actions;
+  the service cannot enforce an external agent's model behavior.
+
+The [Phase B operator checklist](PHASE_B_EXIT.md#operator-readiness-checklist-before-exposing-a-service)
+separates release evidence from actual deployment verification.
+
 ## Limits and non-guarantees
 
 - Request bodies: 16 MiB. Request heads: 64 KiB, read within 10 s. TLS
   handshakes: 10 s. At most 1,024 open connections.
-- Per tenant: at most 256 requests queued or running; a request waits at
-  most 10 s for its turn, then fails `E_BACKPRESSURE`. Engine work inside a
-  request is bounded by the engine's own budgets ([READ_BUDGETS.md](READ_BUDGETS.md)).
+- Per tenant: 256 admission permits for queued or running work; a request
+  waits at most 10 s **for a permit** before `E_BACKPRESSURE`. Admitted work
+  still waits for the tenant lock; this is not an end-to-end deadline.
+  Engine work inside a request is bounded by the engine's own budgets ([READ_BUDGETS.md](READ_BUDGETS.md)).
 - Quotas: per principal in fixed windows, kept in memory ([above](#quotas-and-rate-limits)).
 - Programs: 1 to 64 commands. IDs: 1 to 1,000 per request. Audit pages: 1 to
   1,000 entries.
-- **Audit and data are two databases.** A response is never sent without its
-  audit entry, but a crash after a write commits and before its audit entry
-  is appended loses that entry. The fact log still records the writer and
+- **Audit and data are two databases.** A normal audited operation response is
+  not sent without its audit entry,
+  but a crash or audit failure after a write commits and before the entry
+  is appended can lose that entry. The fact log still records the writer and
   recorded time of every fact (ADR-0005), so "who wrote fact F" survives.
 - **Timing and size** are not protected channels, as in the engine. Requests
-  of one tenant never touch another tenant's store, so their timing does not
-  depend on other tenants' data. A valid token of a suspended principal
+  of one tenant do not operate on another tenant's store, but shared process,
+  CPU, memory, I/O and control-store resources mean there is no cross-tenant
+  timing independence guarantee. A valid token of a suspended principal
   takes slightly longer to reject than a garbage token; its holder already
   knows the token was once issued.
 - **Revision IDs** identify whole immutable snapshots, so hidden records in a

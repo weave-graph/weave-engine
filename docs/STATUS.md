@@ -591,8 +591,8 @@ team and one without access) and `agent_injection.rs`.
   (`tests/quota.rs`).
 
 - **Compile (part 3).** The `compile` tool runs the operator-configured
-  weave-language compiler (`serve --compiler`) as a sandboxed child under
-  the untrusted policy, read-only for callers that can write no graph,
+  weave-language compiler (`serve --compiler`) as a [resource-bounded child](AGENT_INTERFACE.md#compile)
+  under the untrusted policy, read-only for callers that can write no graph,
   against the caller's manifest with embedding spaces; it runs nothing, and
   `E_UNSUPPORTED` without a compiler (`tests/agent_compile.rs`,
   `scripts/check_agent_compile.py` in the language integration workflow).
