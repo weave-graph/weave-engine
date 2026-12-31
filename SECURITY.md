@@ -231,3 +231,5 @@ Until the public repository has a private reporting channel, use a minimal issue
 requesting one, with no sensitive details. A local or hosted test pass is evidence
 for its named profile, not a claim of production hardening or independent
 cryptographic review.
+
+The [Phase B exit threat-model review checklist](docs/PHASE_B_EXIT.md#threat-model-review-checklist) records the integrated scenario, the independently required B2 full-count gate, controls and residual risks. It is a release checklist, not external assurance or a substitute for this threat boundary.

@@ -26,6 +26,10 @@ completion contract is [DS01–DS09](NATIVE_SCIENCE_PLAN.md). The broader origin
 white-paper requirements remain tracked separately in the
 [implementation plan](IMPLEMENTATION_PLAN.md) and [workflow](WORKFLOW.md).
 
+## Phase B exit qualification
+
+The [B6 acceptance fixture](PHASE_B_EXIT.md) runs two teams with two agents each through a real authenticated service, reviewed publication, scoped customer data, per-fact audit and next-request revocation. Its fixed scenario checks are separate from generated B2 nightly counts. A current same-commit full-count result, full CI, independent threat-model review and an authorized tagged release remain required before Phase B is complete.
+
 ## Supported experiment profile
 
 | Component | Version / scope |

@@ -134,3 +134,29 @@ jobs:
           name: phase-a-exit-${{ matrix.os }}
           path: phase-a-exit.json
           if-no-files-found: ignore
+  phase-b-exit:
+    # B6 integrated service fixture. Generated B2 coverage at 10,000 cases
+    # per operator/analysis remains an independent full-count workflow gate.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: phase-b-exit
+      - name: Test full-count report validation
+        run: python -m unittest discover -s scripts -p test_phase_b_exit.py -v
+      - name: Build authenticated service
+        run: cargo build --locked -p weave-service
+      - name: Phase B exit scenario through the actual service
+        run: python scripts/check_phase_b_exit.py --service target/debug/weave-service --report phase-b-exit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase-b-exit
+          path: phase-b-exit.json
+          if-no-files-found: ignore

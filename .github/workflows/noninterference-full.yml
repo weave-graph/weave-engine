@@ -13,6 +13,7 @@ on:
       - 'crates/weave-engine/tests/support/noninterference.rs'
       - 'crates/weave-science/tests/noninterference.rs'
       - '.github/workflows/noninterference-full.yml'
+      - 'scripts/check_phase_b_exit.py'
 permissions:
   contents: read
 concurrency:
@@ -27,6 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: noninterference
@@ -44,9 +48,13 @@ jobs:
         if: always()
         shell: bash
         run: grep -h '^NONINTERFERENCE' noninterference-*.log > noninterference-counts.jsonl || true
+      - name: Verify the full generated coverage counts (B6 gate)
+        run: python scripts/check_phase_b_exit.py --noninterference-counts noninterference-counts.jsonl --report noninterference-coverage.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: noninterference-counts
-          path: noninterference-counts.jsonl
+          path: |
+            noninterference-counts.jsonl
+            noninterference-coverage.json
           if-no-files-found: ignore
