@@ -5,7 +5,7 @@ from contextlib import closing
 from pathlib import Path
 from check_compiled_lifecycle import snapshot
 from version_profile import store_marker
-from retention_migration import FACT_STORE_TABLES
+from retention_migration import assert_lifecycle_upgrade
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -37,8 +37,8 @@ def main():
         def host(mode,**fields):return invoke(a.host,mode,**fields)
         before=snapshot(db);assert before['marker']==28 and before['tables']['recorded_actor_cancellations']['rows']
         host('open',crash='before-schema',code=95);assert snapshot(db)==before
-        host('open',crash='after-schema',code=96);after=snapshot(db);assert after['marker']==store_marker() and set(after['tables'])==set(before['tables'])|{'event_causation','dispatch_causal_policies','dispatch_circuits'}|(FACT_STORE_TABLES if store_marker()>=30 else frozenset())
-        assert {n:after['tables'][n]for n in before['tables']}==before['tables']
+        host('open',crash='after-schema',code=96);after=snapshot(db)
+        assert_lifecycle_upgrade(before, after, store_marker())
         with closing(sqlite3.connect(db))as c:
             assert c.execute('SELECT count(*) FROM event_causation').fetchone()[0]==c.execute('SELECT count(*) FROM events').fetchone()[0]
             assert c.execute('SELECT count(*) FROM dispatch_causal_policies').fetchone()[0]==c.execute('SELECT count(*) FROM dispatch_adapters').fetchone()[0]

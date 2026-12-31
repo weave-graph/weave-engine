@@ -4,8 +4,7 @@ import argparse, hashlib, json, shutil, sqlite3, subprocess, tempfile
 from contextlib import closing
 from pathlib import Path
 from version_profile import store_marker
-from retention_migration import FACT_STORE_TABLES,CAUSAL_DISPATCH_TABLES,ACTOR_DISPOSITION_TABLES,ACTOR_LIFECYCLE_TABLES,COMPILED_LIFECYCLE_TABLES,COMPILED_REBUILD_TABLES,RECORDED_ACTOR_TABLES
-LIFECYCLE_TABLES=frozenset(('delivery_cancellations','projection_rebuild_requests','projection_migrations'))
+from retention_migration import assert_lifecycle_upgrade, LIFECYCLE_TABLES
 
 def snapshot(path):
     with closing(sqlite3.connect(path)) as c:
@@ -31,11 +30,8 @@ def main():
         assert len(before['tables']['retention_tombstones']['rows'])==1
         assert len(before['tables']['retention_projection_receipts']['rows'])==1
         invoke(host,db,'open_crash',code=82);assert snapshot(db)==before
-        invoke(host,db,'open_after',code=83);after=snapshot(db);assert after['marker']==store_marker()
-        new_tables=LIFECYCLE_TABLES|(COMPILED_LIFECYCLE_TABLES if store_marker()>=24 else frozenset())|(COMPILED_REBUILD_TABLES if store_marker()>=25 else frozenset())|(RECORDED_ACTOR_TABLES if store_marker()>=26 else frozenset())|(ACTOR_LIFECYCLE_TABLES if store_marker()>=27 else frozenset())|(ACTOR_DISPOSITION_TABLES if store_marker()>=28 else frozenset())|(CAUSAL_DISPATCH_TABLES if store_marker()>=29 else frozenset())|(FACT_STORE_TABLES if store_marker()>=30 else frozenset())
-        assert set(after['tables'])==set(before['tables'])|new_tables
-        assert {n:after['tables'][n] for n in before['tables']}==before['tables']
-        assert all(after['tables'][n]['rows']==[] for n in new_tables-CAUSAL_DISPATCH_TABLES-FACT_STORE_TABLES)
+        invoke(host,db,'open_after',code=83);after=snapshot(db)
+        assert_lifecycle_upgrade(before, after, store_marker())
         current=invoke(host,db,'inspect');assert {**current,'marker':22}==prior
         assert invoke(host,db,'duplicate_completion')['duplicate'];assert snapshot(db)==after
         error=invoke(old,db,'inspect',code=1);assert b'E_STORAGE_VERSION' in error;assert snapshot(db)==after
