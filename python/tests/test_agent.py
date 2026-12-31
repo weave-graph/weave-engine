@@ -136,9 +136,31 @@ class AgentService(unittest.TestCase):
         self.assertEqual(info["serverInfo"]["name"], "weave-service")
         names = [t["name"] for t in self.y.tools()]
         self.assertEqual(names, ["assert_fact", "retract_fact", "query", "expand", "as_of", "what_changed",
-                                 "hybrid_search", "explain", "describe_schema", "compile"])
+                                 "hybrid_search", "explain", "describe_schema", "compile",
+                                 "propose", "pending", "accept", "reject"])
         for method in names:
             self.assertTrue(callable(getattr(AgentClient, method)), method)
+
+    def test_review_tools_share_the_authenticated_service(self):
+        graph = "review-lab"
+        self.assertEqual(self.http("POST", "/v1/graphs", self.root, {"graph_id": graph})[0], 201)
+        grant = {"change": "grant", "graph_id": graph, "subject": "alice", "permission": "read"}
+        self.assertEqual(self.http("POST", "/v1/registry", self.root, {"changes": [grant]})[0], 200)
+        policy = {"action": "set_policy", "graph_id": graph, "expected_revision": 0,
+                  "mode": {"kind": "reviewed", "reviewers": ["alice"], "threshold": 1}}
+        self.assertEqual(self.http("POST", "/v1/review", self.root, policy)[0], 200)
+        proposer = AgentClient(self.url, self.root)
+        reviewer = AgentClient(self.url, self.owners["alice"])
+        submitted = proposer.propose(graph, [{"kind": "node", "space_id": "note"}], kind="assert",
+                                     provenance={"method": {"kind": "human"}}, visibility={"public": True})
+        row, = reviewer.pending(graph)["proposals"]
+        self.assertEqual(row["id"], submitted["proposal"]["proposal_id"])
+        self.assertEqual(reviewer.accept(row["id"], row["digest"])["status"], "accepted")
+        proposer.propose(graph, submitted["facts"], kind="retract")
+        row, = reviewer.pending(graph)["proposals"]
+        rejected = reviewer.reject(row["id"], row["digest"], note="Keep this note")
+        self.assertEqual(rejected["decision"]["note"], "Keep this note")
+        self.assertEqual(reviewer.pending(graph)["proposals"], [])
 
     def test_x_asserts_y_finds_and_explains_and_z_sees_nothing(self):
         asserted = self.assert_finding(self.x)

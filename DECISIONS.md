@@ -2572,3 +2572,21 @@ Both weave-language checkouts in `integration.yml` move to `73def87`
 `check_agent_service.py` and the engine's `check_agent_compile.py` against
 the real compiler. The workflow now also triggers on `weave-mcp` and
 `weave-service` changes, since it tests them.
+
+### 2026-12-31 — #12 B5 — Review is a service operation, not a graph program
+
+`POST /v1/review` accepts the engine's closed `ReviewRequest`. The network
+catalog moves from 1.0.0 to 1.1.0 for four additive tools. It has no new
+graph command or result type: the existing 1.3.0 engine protocol and store
+33 suffice. Neither the six-tool local preview nor signed program admission
+offers review actions. Only the server chooses the tenant and host.
+
+MCP proposals reuse the existing assert/retract planners, with an explicit
+`kind` and no fallback to another write path. Both transports use the
+same minting check and charge submitted changes on each successful version.
+This bounds the proposer's work even when proposals are never approved,
+without charging a reviewer for someone else's work. Only a publishing
+vote creates graph-write audit rows: the credential is the final voter's,
+and graph provenance retains the proposer, owner chain and quorum. A pending
+proposal has no graph revision to cite. Reading it is audited as review,
+not as reading published facts.

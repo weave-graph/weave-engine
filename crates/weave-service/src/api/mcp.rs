@@ -9,9 +9,10 @@
 //! Nothing is cached between messages, so revoking a token, suspending an
 //! agent or removing a membership applies to the next tool call.
 //!
-//! Every tool runs through [`run_program`], the path `POST /v1/execute`
+//! Program-based tools run through [`run_program`], the path `POST /v1/execute`
 //! takes: writes are admitted with minted IDs, run as the caller and
 //! audited with their facts; reads are audited with the facts they cite.
+//! Review tools share the authenticated /v1/review driver.
 //! The tool catalog, its text and the untrusted-data envelope come from
 //! `weave-mcp`; nothing read from a store is placed outside `result`.
 use super::{
@@ -182,6 +183,18 @@ fn run_tool(
 ) -> Result<Value, ApiError> {
     let max_commands = limits.max_commands;
     match tool {
+        Tool::Propose | Tool::Pending | Tool::Accept | Tool::Reject => {
+            let plan = weave_mcp::review::plan(tool, arguments, || {
+                mint_record_id(&ctx.id_key, &ctx.tenant_id, &ctx.principal)
+            })
+            .map_err(input)?;
+            let result = super::review::run(state, ctx, &plan.request, done)?;
+            Ok(match plan.facts {
+                Some(facts) => json!({"proposal": result, "facts": facts}),
+                None if tool == Tool::Pending => json!({"proposals": result}),
+                None => result,
+            })
+        }
         Tool::Compile => compile(state, ctx, arguments, limits.compiler.as_ref(), done),
         Tool::AssertFact => {
             let human = arguments["provenance"]["method"]["kind"] == "human";

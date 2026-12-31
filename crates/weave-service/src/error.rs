@@ -113,7 +113,8 @@ pub fn status_of(code: &str) -> StatusCode {
         "E_FORBIDDEN" | codes::MCP_ORIGIN => StatusCode::FORBIDDEN,
         "E_UNAVAILABLE" | codes::NOT_FOUND => StatusCode::NOT_FOUND,
         codes::METHOD => StatusCode::METHOD_NOT_ALLOWED,
-        "E_CONFLICT" | "E_HEAD_CONFLICT" | "E_REPLAY" => StatusCode::CONFLICT,
+        "E_CONFLICT" | "E_HEAD_CONFLICT" | "E_REPLAY" | "E_REVIEW_CHANGED" | "E_REVIEW_STALE"
+        | "E_REVIEW_DECIDED" => StatusCode::CONFLICT,
         codes::BODY_LIMIT => StatusCode::PAYLOAD_TOO_LARGE,
         "E_BUDGET" => StatusCode::UNPROCESSABLE_ENTITY,
         codes::QUOTA => StatusCode::TOO_MANY_REQUESTS,

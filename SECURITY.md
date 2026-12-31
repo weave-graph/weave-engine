@@ -18,7 +18,8 @@ The write-capable agent interface (B4, [guide](docs/AGENT_INTERFACE.md)) is
 served by `weave-service` at `POST /v1/mcp`, inside the service boundary
 below: the agent's principal comes from its credential, writes go through
 the service's audited, minted-ID write path, and no tool changes
-permissions. Store content stays data: tool text is static, results are
+graph ACLs. Human reviewer votes may change a review policy, but only
+under its predecessor's quorum. Store content stays data: tool text is static, results are
 marked untrusted, and tool arguments have no field for a writer, a grant
 or record readers. Requests with an `Origin` header are refused, so a
 browser page cannot drive the endpoint. Text in the store can still

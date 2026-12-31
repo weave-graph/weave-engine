@@ -251,6 +251,45 @@ fn the_preview_lists_no_write_tool_and_refuses_one() {
             "{}",
             tool.name()
         );
-        assert_eq!(annotations["destructiveHint"], tool == Tool::RetractFact);
+        assert_eq!(
+            annotations["destructiveHint"],
+            matches!(tool, Tool::RetractFact | Tool::Accept | Tool::Reject)
+        );
+    }
+}
+
+#[test]
+fn review_is_service_only_closed_and_digest_bound() {
+    use weave_engine::{ReviewRequest, ReviewVerdict};
+    use weave_mcp::review::plan;
+    for tool in [Tool::Propose, Tool::Pending, Tool::Accept, Tool::Reject] {
+        assert_eq!(Tool::from_name(tool.name()), Some(tool));
+        assert_eq!(tool.writes(), tool != Tool::Pending);
+        let message = json!({"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":tool.name(),"arguments":{}}});
+        let response = handle_message(
+            &PREVIEW,
+            &serde_json::to_vec(&message).unwrap(),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(response["error"]["data"]["code"], "E_MCP_UNKNOWN_TOOL");
+        assert!(weave_mcp::expression(tool, json!({})).is_err());
+    }
+    let missing = base(json!([{"kind":"node","space_id":"s"}]));
+    assert!(plan(Tool::Propose, missing, counter()).is_err());
+    for (tool, verdict) in [
+        (Tool::Accept, ReviewVerdict::Approve),
+        (Tool::Reject, ReviewVerdict::Reject),
+    ] {
+        let schema = tool.descriptor()["inputSchema"].clone();
+        assert_eq!(schema["required"], json!(["proposal_id", "digest"]));
+        assert_eq!(schema["additionalProperties"], false);
+        assert!(plan(tool, json!({"proposal_id":"id"}), counter()).is_err());
+        let planned = plan(tool, json!({"proposal_id":"id","digest":"v1"}), counter()).unwrap();
+        let ReviewRequest::Vote(vote) = planned.request else {
+            panic!("not a vote")
+        };
+        assert_eq!(vote.verdict, verdict);
+        assert_eq!(vote.digest, "v1");
     }
 }

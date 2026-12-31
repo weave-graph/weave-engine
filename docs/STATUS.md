@@ -11,8 +11,8 @@ B3 is complete with the authenticated multi-tenant `weave-service` ([below](#aut
 B2 is complete with a generated noninterference harness over every operator,
 write-time propagation as protocol **1.2.0**, and audited release policies
 ([below](#derived-fact-leakage-protection-b2)), B4 serves the
-agent interface over MCP with a Python SDK ([below](#agent-interface-b4)), and B5 part 1 adds
-optional review of shared knowledge in the engine, as protocol **1.3.0** and
+agent interface over MCP with a Python SDK ([below](#agent-interface-b4)), and B5 adds
+optional review through the engine, service and MCP, as protocol **1.3.0** and
 store **33** ([below](#optional-review-b5)). The language reached Phase A parity in
 LA1 (weave-language#3): each of the five exit questions fits in at most 15
 lines of `.weave`, and engine CI runs all five through `check_phase_a.py`.
@@ -34,7 +34,7 @@ white-paper requirements remain tracked separately in the
 | Python client | `weave_science` 0.1.0; Python 3.10+, no mandatory runtime dependencies |
 | MCP preview | `weave-mcp` 0.1.0; read-only local stdio MCP server (A7, [guide](MCP_PREVIEW.md)) |
 | Service | `weave-service` 0.1.0; authenticated multi-tenant HTTP/JSON server over TLS, one store per tenant, API tokens and a read/write audit log (B3, [guide](SERVICE.md)) |
-| Agent interface | MCP at `weave-service` `POST /v1/mcp`, agent tools 1.0.0: assert, retract, query, expand, as-of, what changed, hybrid search, explain, describe schema, compile; Python `AgentClient` (B4, [guide](AGENT_INTERFACE.md)) |
+| Agent interface | MCP at `weave-service` `POST /v1/mcp`, agent tools 1.1.0: assert, retract, query, expand, as-of, what changed, hybrid search, explain, describe schema, compile, propose, pending, accept, reject; Python `AgentClient` (B4, [guide](AGENT_INTERFACE.md)) |
 | Engine contract | 1.3.0: core v1 as frozen in 1.0.0 with the 0.24.0 feature set ([1.0](contract/v1.0/README.md)), plus `reader_groups` and `FactProvenance.on_behalf_of` ([1.1](contract/v1.1/README.md)), write-time propagation ([1.2](contract/v1.2/README.md)) and `FactProvenance.review` ([1.3](contract/v1.3/README.md)); 0.1.0–0.24.0 and 1.0.0–1.2.0 programs stay accepted with their published semantics. Existing graph, temporal, metadata and authorization semantics, plus fact-level writes, node valid time and per-fact provenance ([0.22](contract/v0.22/README.md)), k-hop `expand`, `as_of` selection and `changes` change sets ([0.23](contract/v0.23/README.md)), and embedding facts with exact `nearest` and `similar_candidates` ([0.24](contract/v0.24/README.md)). The core subset is specified in [core contract v1](contract/core-v1.md) |
 | Native storage | Store 33; persistent local SQLite graph revisions and history, plus the fact log ([ADR-0004](architecture/ADR-0004-fact-log-and-storage-backend.md)), which also holds embedding spaces and embeddings |
 | Platforms | Linux, macOS and Windows in the native CI profile |
@@ -551,8 +551,8 @@ in review. The agent interface is MCP over the authenticated service
   the tenant from the control store; revocation, suspension and membership
   changes apply to the next tool call.
 - **Tools.** `assert_fact`, `retract_fact`, `query`, `expand`, `as_of`,
-  `what_changed`, `hybrid_search`, `explain` and `describe_schema`. Every
-  tool runs one program through the same path as `POST /v1/execute`; read
+  `what_changed`, `hybrid_search`, `explain` and `describe_schema`. Graph
+  tools run one program through the same path as `POST /v1/execute`; read
   tools return exactly its result. The tool layer is the `weave-mcp`
   library, shared with the read-only local preview.
 - **Writes.** `assert_fact` mints every record ID, requires a stated method
@@ -628,9 +628,17 @@ in the store with hidden input
 (`pending_proposals_would_change_reader_outputs_once_accepted` shows they
 are not vacuous).
 
-**Not yet:** the service endpoints and MCP tools to propose, list and review
-(part 2). Proposals do not expire, and decided ones are kept without
-retention.
+**Part 2 (in review):** `POST /v1/review` and the authenticated MCP
+catalog's `propose`, `pending`, `accept`, `reject` tools, also in Python.
+Proposal admission enforces the same minted IDs and write quotas as direct
+writes. Only a final publishing vote creates fact-write audit rows. Policy
+setup, amendments, withdrawals and history use HTTP. Proposals do not
+expire and decided ones are retained indefinitely.
+
+Evidence: `crates/weave-service/tests/review.rs` (both modes, policy
+transitions, digest changes, rejection history and paired hidden inputs),
+`crates/weave-mcp/tests/agent.rs` (local preview exclusion, closed schemas)
+and `python/tests/test_agent.py` (SDK).
 
 ## Verified evidence
 

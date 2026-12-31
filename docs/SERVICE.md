@@ -206,7 +206,8 @@ also in the audit entry and the log line of the request.
 | `GET /v1/whoami` | any principal | the caller's tenant, principal, `administrator` and `agent` flags, `on_behalf_of`, credential ID and expiry |
 | `GET /v1/manifest` | any principal | the caller's visible manifest, `weave-visible/1` of weave-language `docs/PERMISSIONS.md`: `{"format", "principal", "graphs": [{"graph_id", "permission", "branches"}], "reader_groups"}`. `graphs` are the graphs it can discover; `reader_groups` are exactly the groups a write by it may name. Embedding spaces and schemas are omitted (unknown to the compiler) |
 | `POST /v1/execute` | any principal | run a core v1 `Program` (below) |
-| `POST /v1/mcp` | any principal | one MCP JSON-RPC message: the agent interface's tools over the same program path, audited per message ([AGENT_INTERFACE.md](AGENT_INTERFACE.md)) |
+| `POST /v1/mcp` | any principal | one MCP JSON-RPC message: the agent interface's tools, audited per message ([AGENT_INTERFACE.md](AGENT_INTERFACE.md)) |
+| `POST /v1/review` | registry authority per action | one [review request](REVIEW.md#authenticated-service): policy changes, proposals, version-bound votes and scoped history |
 | `GET /v1/graphs` | any principal | `Engine::list_graphs`: the graphs the caller can discover, with branches and its permission. No total |
 | `POST /v1/graphs` | any active user (not agents) | create a graph (below) |
 | `GET /v1/graphs/{graph_id}/acl` | graph Administer | the graph's ACL and protected branches |
@@ -287,7 +288,9 @@ trusted clock:
   not counted.
 - **Fact writes per hour.** Every change of a committed `write` (each
   `assert`, `correct` or `retract`, through `POST /v1/execute`,
-  `POST /v1/admit` or an MCP write tool) counts once. A program whose
+  `POST /v1/admit` or an MCP write tool) counts once. For reviewed graphs
+  each successfully proposed or amended version is charged to its proposer
+  at submission, not to the final voter at publication. A program whose
   changes would pass the limit fails `E_QUOTA` before the engine runs it,
   so none of its changes is written; over MCP the tool result has
   `isError` with that code.
@@ -333,8 +336,12 @@ exact response body. Its fact rows name:
 - **reads:** every fact in the response's `fact_provenance`, which lists
   every stored source fact the result cites (ADR-0005), with the revision
   read and the kind (`node`, `assertion` or `embedding`);
-- **writes:** every change of a committed `write` command, with the new
-  revision, the fact kind and `assert`, `correct` or `retract`.
+- **writes:** every change of a committed `write` command or a published
+  fact proposal, with the new revision, fact kind and `assert`, `correct` or
+  `retract`. The final voter is the authenticated publisher in the log;
+  [review provenance](REVIEW.md#provenance-of-accepted-facts) identifies
+  the proposer. Pending, rejected and withdrawn versions have request
+  audit entries but never create published fact rows.
 
 `GET /v1/audit/facts` therefore answers "who read fact F" and "who wrote
 fact F". A read only ever cites facts the reader could see. A denied
@@ -367,7 +374,8 @@ Engine codes (`E_UNAVAILABLE`, `E_FORBIDDEN`, `E_BUDGET`, `E_CONFLICT`,
 | `E_MCP_PROTOCOL_VERSION` | 400 | an MCP request named an unsupported `MCP-Protocol-Version` |
 | `E_INTERNAL` | 500 | an internal failure; storage details are never returned |
 
-Statuses: `E_UNAVAILABLE` 404, `E_FORBIDDEN` 403, `E_CONFLICT` 409,
+Statuses: `E_UNAVAILABLE` 404, `E_FORBIDDEN` 403, `E_CONFLICT`,
+`E_REVIEW_CHANGED`, `E_REVIEW_STALE` and `E_REVIEW_DECIDED` 409,
 `E_BUDGET` 422, and 400 for other request errors.
 
 ## Logs

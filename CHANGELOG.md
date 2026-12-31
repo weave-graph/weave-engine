@@ -6,6 +6,14 @@ defined in [docs/ROADMAP.md](docs/ROADMAP.md). The supported profile is in
 
 ## Unreleased
 
+### B5 part 2: authenticated review (agent catalog 1.1.0)
+
+Part of [#12](https://github.com/weave-graph/weave-engine/issues/12).
+[HTTP review](docs/REVIEW.md#authenticated-service) at `POST /v1/review`,
+and four MCP tools with Python bindings: `propose`, `pending`, `accept`,
+`reject`. No additional engine protocol or storage change. The local
+preview remains read-only.
+
 ### B5 part 1: optional review in the engine (contract 1.3.0, store 33)
 
 Part of [#12](https://github.com/weave-graph/weave-engine/issues/12)
