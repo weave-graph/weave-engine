@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: weave-graph/weave-language
-          ref: 73def87d2f29a3fdab837e38f95f7dd20d1ac52f
+          ref: 76d4661fc5cfbc3f740a169bb29f2c1be284e17f
           path: weave-language
       - uses: dtolnay/rust-toolchain@stable
       - name: Verify actual compiler and persistent runtime
@@ -126,7 +126,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: weave-graph/weave-language
-          ref: 73def87d2f29a3fdab837e38f95f7dd20d1ac52f
+          ref: 76d4661fc5cfbc3f740a169bb29f2c1be284e17f
           path: weave-language
       - uses: dtolnay/rust-toolchain@stable
       - name: Build actual compiler SDK and native embedding library

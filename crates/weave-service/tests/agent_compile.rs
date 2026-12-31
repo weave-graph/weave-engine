@@ -8,8 +8,7 @@ mod common;
 mod mcp_common;
 use common::*;
 use mcp_common::*;
-use serde_json::{json, Value};
-use weave_service::Limits;
+use serde_json::json;
 
 #[tokio::test]
 async fn compile_is_unsupported_without_a_configured_compiler() {
@@ -39,10 +38,12 @@ async fn compile_is_unsupported_without_a_configured_compiler() {
 #[cfg(unix)]
 mod sandboxed {
     use super::*;
+    use serde_json::Value;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
     use weave_service::compile::Compiler;
+    use weave_service::Limits;
 
     /// A stand-in compiler: a shell script.
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {

@@ -408,4 +408,7 @@ responses from every tool, writes included) and `tests/agent_injection.rs`
 `tests/quota.rs`, `tests/agent_compile.rs` (the policy floor, the manifest
 with spaces, an empty environment and directory, time and output limits,
 nothing executed) and `scripts/check_agent_compile.py` (the real compiler,
-in the language integration workflow).
+in the language integration workflow). Both the runtime and the native-host
+checks pin the compiler to the same weave-language revision. The service
+acceptance fixture must obtain record IDs via `POST /v1/ids`, including for
+root-authenticated host setup; unminted IDs are intentionally refused.
