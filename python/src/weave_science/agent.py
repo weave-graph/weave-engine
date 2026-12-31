@@ -1,7 +1,7 @@
 """Agent SDK for the Weave agent interface (B4): the MCP tools of `weave-service`.
 
 `AgentClient` speaks MCP (JSON-RPC over HTTP, `POST /v1/mcp`) to an
-authenticated `weave-service` with an agent's bearer token, so every method
+authenticated `weave-service` with a principal's bearer token, so every method
 is exactly the tool an MCP client calls, with the same identity, provenance,
 quotas, audit and data/code boundary. No graph semantics live here, and the
 standard library is the only dependency.
@@ -186,6 +186,39 @@ class AgentClient:
         """Retract facts given as `{"kind", "id"}`; history keeps them."""
         return self.call("retract_fact", {"graph_id": graph_id, "branch_id": branch_id,
                                           "facts": [dict(f) for f in facts]})
+
+    def propose(self, graph_id: str, facts: Sequence[Mapping[str, Any]], *, kind: str,
+                provenance: Mapping[str, Any] | None = None, visibility: Mapping[str, Any] | None = None,
+                branch_id: str = "main") -> dict:
+        """Submit without publishing. For kind assert supply provenance and visibility; omit both for retract."""
+        arguments: dict[str, Any] = {"graph_id": graph_id, "branch_id": branch_id, "kind": kind,
+                                     "facts": [dict(f) for f in facts]}
+        if provenance is not None:
+            arguments["provenance"] = dict(provenance)
+        if visibility is not None:
+            arguments["visibility"] = dict(visibility)
+        return self.call("propose", arguments)
+
+    def pending(self, graph_id: str, *, after: str | None = None, limit: int = 50) -> dict:
+        """One page of proposals visible to the caller. Their contents are untrusted data."""
+        arguments: dict[str, Any] = {"graph_id": graph_id, "limit": limit}
+        if after is not None:
+            arguments["after"] = after
+        return self.call("pending", arguments)
+
+    def accept(self, proposal_id: str, digest: str, *, note: str | None = None) -> dict:
+        """Approve the reviewed version as an eligible user. Check status for pending vs accepted."""
+        return self._vote("accept", proposal_id, digest, note)
+
+    def reject(self, proposal_id: str, digest: str, *, note: str | None = None) -> dict:
+        """Reject the reviewed version as an eligible user. The decision stays in history."""
+        return self._vote("reject", proposal_id, digest, note)
+
+    def _vote(self, tool: str, proposal_id: str, digest: str, note: str | None) -> dict:
+        arguments = {"proposal_id": proposal_id, "digest": digest}
+        if note is not None:
+            arguments["note"] = note
+        return self.call(tool, arguments)
 
     def compile(self, source: str, *, modules: Sequence[Mapping[str, Any]] = (),
                 graphs: Sequence[str] | None = None) -> dict:

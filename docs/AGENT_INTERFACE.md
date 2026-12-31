@@ -9,10 +9,10 @@ authentication, tenancy and audit as the rest of its API
 [preview](MCP_PREVIEW.md) (A7) with writes, identity, a schema tool and a
 sandboxed compiler for Weave language source.
 
-**Status.** B4 is complete: the MCP endpoint with ten tools, agent identity
+**Surface.** The authenticated catalog (1.1.0) has fourteen tools, agent identity
 and provenance on every write, the data/code boundary, revocation on the
 next call, audit, per-agent quotas and rate limits, the `compile` tool and
-the [Python SDK](#python-sdk), which calls the same tools.
+the [Python SDK](#python-sdk), and optional [review](REVIEW.md#mcp-and-python).
 
 ## Quickstart: connect an MCP client
 
@@ -99,12 +99,13 @@ never in a prompt. Revoke it with `DELETE /v1/tokens/{token_id}`.
   protection, Read on retracted facts, nameable reader groups), records the
   writer, its `on_behalf_of` chain and the recorded time, and the service
   audits every fact changed. There is no local-store write path.
-- **No tool changes permissions.** The interface has no registry, ACL,
-  token, key or graph-creation tool.
+- **No tool changes graph access.** The interface has no registry, ACL,
+  token, key or graph-creation tool. Eligible users can vote on proposed
+  changes to a review policy, not graph grants.
 
 ## Tools
 
-`tools/list` gives each tool's JSON Schema. The read tools take the same
+`tools/list` gives each tool's JSON Schema. The six graph read tools take the same
 arguments as in the [preview](MCP_PREVIEW.md#tools) and their `result` is
 exactly the `POST /v1/execute` response (`{"results": [...]}`) for the same
 one-command program, as the same principal.
@@ -121,6 +122,15 @@ one-command program, as the same principal.
 | `assert_fact` | Record new facts, with service-minted IDs (below) | write |
 | `retract_fact` | End live facts; history keeps them | write, destructive |
 | `compile` | Compile Weave language source under the untrusted policy, without running it (below) | read-only |
+| `propose` | `kind: assert` plus `assert_fact` arguments or `kind: retract` plus `retract_fact` arguments; submit without publishing | write |
+| `pending` | Proposals in scope for `graph_id`, with optional `after` and `limit` | read-only |
+| `accept` | Approve an exact version as an eligible user; quorum can publish changes or replace policy | write, destructive |
+| `reject` | Reject an exact version as an eligible user; the decision is final | write, destructive |
+
+On a reviewed graph, direct writes fail with `E_REVIEW_REQUIRED`.
+See [review examples and return types](REVIEW.md#mcp-and-python).
+Votes require `proposal_id`, the inspected version's `digest` and optionally
+a `note`. Agents never vote. The read-only local catalog is unchanged.
 
 ### `assert_fact`
 
@@ -250,7 +260,7 @@ fails `E_UNSUPPORTED`.
 ## Python SDK
 
 `weave_science.AgentClient` (the [Python client](../python/README.md),
-standard library only) speaks MCP to `POST /v1/mcp` with an agent's token,
+standard library only) speaks MCP to `POST /v1/mcp` with a principal's token,
 so each method is exactly one tool call with the same identity, quotas,
 audit and boundary:
 
@@ -273,7 +283,7 @@ if compiled["response"]["ok"]:
 
 Methods: `describe_schema`, `query`, `expand`, `as_of`, `what_changed`
 (`from_=` for the `from` bound), `hybrid_search`, `explain`, `assert_fact`,
-`retract_fact`, `compile`, and `call(tool, arguments)` for any tool; plus
+`retract_fact`, `compile`, `propose`, `pending`, `accept`, `reject`, and `call(tool, arguments)` for any tool; plus
 `execute`, `mint_ids`, `quota` and `whoami` for the service routes. Results
 are each tool's `result`, untrusted data. Failures raise `AgentError` with
 the stable `code` (`E_QUOTA`, `E_UNAUTHENTICATED`, `E_MCP_INPUT`,
@@ -306,7 +316,7 @@ The interface keeps it on the data side:
 ## Quotas
 
 Every MCP message counts against the principal's request rate, and every
-fact an `assert_fact` or `retract_fact` writes counts against its
+fact submitted by `assert_fact`, `retract_fact` or `propose` counts against its
 fact-write quota ([SERVICE.md](SERVICE.md#quotas-and-rate-limits)). Agents
 get 600 requests per minute and 10,000 fact writes per hour unless the
 operator sets otherwise. A message over the request rate gets HTTP `429`
@@ -322,7 +332,9 @@ the facts written or read, and a failed tool call's error code as a
 `denied` or `error` outcome. Other messages record `mcp.initialize`,
 `mcp.tools_list`, `mcp.ping`, `mcp.notification`, `mcp.unknown_tool`,
 `mcp.unknown_method` or `mcp.invalid`. `GET /v1/audit/facts` therefore
-shows which agent wrote a fact and which agents read it.
+shows the caller who published a fact and which agents read it. For
+reviewed writes, this caller is the final voter; fact provenance names
+the original writer and the approving reviewers.
 
 ## Transport
 
@@ -349,20 +361,20 @@ Tool failures are `isError` results with `error: {code, message}`. Engine
 and service codes pass through unchanged (`E_UNAVAILABLE`, `E_FORBIDDEN`,
 `E_CONFLICT`, `E_BUDGET`, `E_SPACE`, `E_QUOTA`, ...).
 
-Every tool runs a program of the current contract version (1.2.0 or
-later), so the write-time rules of [contract 1.2](contract/v1.2/README.md)
+Direct writes and proposals use the current contract (1.3.0), so the
+write-time rules of [contract 1.2](contract/v1.2/README.md)
 apply to agents: an `assert_fact` whose visibility is broader than
 restricted evidence it cites fails `E_DERIVED_READERS`, and a fact the
 caller cannot read is unavailable exactly like a missing one (the uniform
 `E_CONFLICT` "fact ID is not available"). There is no correction tool, so
 no tool ever sets `widen_readers`; `E_READERS_WIDENED` arises only from
-corrections sent through `POST /v1/execute`. See the 1.2 note's "Error
+corrections sent through `POST /v1/execute` or `POST /v1/review`. See the 1.2 note's "Error
 codes for clients" table. The interface adds:
 
 | Code | Meaning |
 |---|---|
 | `E_MCP_INPUT` | Arguments are not an object, have an unknown field or a wrong type, exceed the depth or string bound, nest a disallowed expression, or have a bad `ref` |
-| `E_MCP_CLAIM` | `assert_fact` provenance or visibility is not acceptable (unspecified method, an agent claiming `human`, no readers and no `public`, or both) |
+| `E_MCP_CLAIM` | `assert_fact` or `propose` provenance or visibility is not acceptable (unspecified method, an agent claiming `human`, no readers and no `public`, or both) |
 | `E_MCP_UNKNOWN_TOOL` | JSON-RPC `-32602`: no such tool |
 | `E_MCP_ORIGIN`, `E_MCP_PROTOCOL_VERSION` | HTTP `403` and `400` (above) |
 

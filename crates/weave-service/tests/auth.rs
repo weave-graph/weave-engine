@@ -65,6 +65,7 @@ fn the_endpoint_table_is_the_documented_api() {
             "POST /v1/oidc/bindings",
             "POST /v1/oidc/groups/import",
             "POST /v1/registry",
+            "POST /v1/review",
             "POST /v1/tokens",
         ]
     );

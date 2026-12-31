@@ -29,6 +29,7 @@ use weave_engine::{
 };
 
 mod mcp;
+mod review;
 
 /// The authenticated caller of one request.
 #[derive(Clone)]
@@ -133,6 +134,7 @@ fn routes() -> Vec<Route> {
         route(Method::GET, "/v1/manifest", get(manifest)),
         route(Method::POST, "/v1/execute", post(execute)),
         route(Method::POST, "/v1/mcp", post(mcp::post)),
+        route(Method::POST, "/v1/review", post(review::post)),
         route(Method::GET, "/v1/graphs", get(list_graphs)),
         route(Method::POST, "/v1/graphs", post(create_graph)),
         route(Method::GET, "/v1/graphs/{graph_id}/acl", get(graph_acl)),
@@ -681,6 +683,37 @@ fn kind_name<T: serde::Serialize>(kind: &T) -> String {
         .unwrap_or_default()
 }
 
+/// Audit a published revision, whether by a direct write or a final vote.
+fn published(graph_id: &str, revision: &str, changes: &[FactChange], done: &mut Done) {
+    done.graphs.push(graph_id.to_owned());
+    done.revisions.push(revision.to_owned());
+    for change in changes {
+        let (kind, id, name) = match change {
+            FactChange::Assert { fact } => (
+                kind_name(&fact.kind()),
+                fact.key_id().into_owned(),
+                "assert",
+            ),
+            FactChange::Correct { fact, .. } => (
+                kind_name(&fact.kind()),
+                fact.key_id().into_owned(),
+                "correct",
+            ),
+            FactChange::Retract { target, .. } => {
+                (kind_name(&target.kind), target.id.clone(), "retract")
+            }
+        };
+        done.facts.push(FactAccess {
+            access: Access::Write,
+            graph_id: graph_id.to_owned(),
+            revision: revision.to_owned(),
+            kind,
+            fact_id: id,
+            change: Some(name.into()),
+        });
+    }
+}
+
 /// The facts and inputs of a program's results, for the audit log.
 fn touched(program: &Program, results: &[CommandResult], done: &mut Done) {
     for (command, result) in program.commands.iter().zip(results) {
@@ -691,33 +724,7 @@ fn touched(program: &Program, results: &[CommandResult], done: &mut Done) {
                 },
                 CommandResult::Committed { revision, .. },
             ) => {
-                done.graphs.push(graph_id.clone());
-                done.revisions.push(revision.clone());
-                for change in changes {
-                    let (kind, id, name) = match change {
-                        FactChange::Assert { fact } => (
-                            kind_name(&fact.kind()),
-                            fact.key_id().into_owned(),
-                            "assert",
-                        ),
-                        FactChange::Correct { fact, .. } => (
-                            kind_name(&fact.kind()),
-                            fact.key_id().into_owned(),
-                            "correct",
-                        ),
-                        FactChange::Retract { target, .. } => {
-                            (kind_name(&target.kind), target.id.clone(), "retract")
-                        }
-                    };
-                    done.facts.push(FactAccess {
-                        access: Access::Write,
-                        graph_id: graph_id.clone(),
-                        revision: revision.clone(),
-                        kind,
-                        fact_id: id,
-                        change: Some(name.into()),
-                    });
-                }
+                published(graph_id, revision, changes, done);
             }
             (Command::Write { graph_id, .. }, CommandResult::Unchanged { revision }) => {
                 done.graphs.push(graph_id.clone());
@@ -761,6 +768,24 @@ fn touched(program: &Program, results: &[CommandResult], done: &mut Done) {
     }
 }
 
+/// Neither a direct write nor a proposal may probe for hidden record IDs.
+fn admit_ids(changes: &[FactChange], ctx: &Ctx) -> Result<(), ApiError> {
+    for change in changes {
+        if let FactChange::Assert { fact } = change {
+            if matches!(fact, weave_contract::facts::Fact::EmbeddingSpace(_)) {
+                continue;
+            }
+            if !minted_for(&ctx.id_key, &ctx.tenant_id, &ctx.principal, fact.id()) {
+                return Err(ApiError::new(
+                    codes::ID_NOT_MINTED,
+                    "asserted record IDs must be minted for the caller by POST /v1/ids",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Check that a program is one the service runs: protocol 1.0.0 or later
 /// (so results carry `fact_provenance` for the audit log), only fact
 /// writes, queries and graph expressions, and only record IDs minted for
@@ -784,19 +809,7 @@ fn admit_program(program: &Program, ctx: &Ctx, max_commands: usize) -> Result<()
     for command in &program.commands {
         match command {
             Command::Write { changes, .. } => {
-                for change in changes {
-                    if let FactChange::Assert { fact } = change {
-                        if matches!(fact, weave_contract::facts::Fact::EmbeddingSpace(_)) {
-                            continue;
-                        }
-                        if !minted_for(&ctx.id_key, &ctx.tenant_id, &ctx.principal, fact.id()) {
-                            return Err(ApiError::new(
-                                codes::ID_NOT_MINTED,
-                                "asserted record IDs must be minted for the caller by POST /v1/ids",
-                            ));
-                        }
-                    }
-                }
+                admit_ids(changes, ctx)?;
             }
             Command::Query { .. } | Command::Evaluate { .. } | Command::Bind { .. } => {}
             _ => {
@@ -810,8 +823,8 @@ fn admit_program(program: &Program, ctx: &Ctx, max_commands: usize) -> Result<()
     Ok(())
 }
 
-/// Run one program for the caller: the one path every graph read and fact
-/// write of the service takes (`POST /v1/execute` and every MCP tool). It
+/// Run a graph program for the caller (`POST /v1/execute` and program-based
+/// MCP tools). Review uses its own engine methods and shares admission. This
 /// admits the program, runs it as one engine call under the caller's host
 /// context, and records what it read and wrote in `done` for the audit log.
 pub(crate) fn run_program(
