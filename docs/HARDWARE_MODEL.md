@@ -124,7 +124,7 @@ schema fails with `E_HW_SCHEMA`.
 
 A `SeriesRef` references a half-open time range `[start, end)` of one series
 in an external store. No raw samples are stored in the graph, following the
-C1 leaning for the telemetry boundary (ADR-0009, not yet written).
+[proposed C1 boundary](architecture/ADR-0009-telemetry-boundary.md).
 
 | Field | Meaning |
 |---|---|
@@ -155,6 +155,41 @@ applies to series references directly. `query::series_overlapping` returns
 the references whose range overlaps a window `[start, end)` (shares at least
 one instant), for one unit or the whole fleet. For each one it lists the
 units the sensor was mounted on during the overlap.
+
+### Experimental telemetry links (C1)
+
+At one exact revision, list references and derived incidents for one unit:
+
+```sh
+# REV is the head from an import receipt; use the unit serial without "unit:".
+$B telemetry --db fleet.db --actor fleet-analyst --graph fleet --unit SN-000123 \
+  --revision "$REV" --start 2024-01-01 --end 2024-07-01
+```
+
+The actor is trusted local authority. This command grants no graph writes,
+but opening an existing store uses the usual engine initialization and
+migration path. It reads two indexed selections at the supplied revision,
+under current permissions. Times use the importer formats; an empty or
+inverted window fails with `E_INTERVAL`.
+
+- `series` contains the existing `series_overlapping` hits, sorted by
+  attachment ID. Each hit has `id`, `sensor`, `units` and `series`
+  (the full reference with `start` and `end`, **not** a new clipped digest).
+- `derived_incidents` is keyed by `hw:affected` edge ID. A link qualifies
+  if its `derived_from` is nonempty and the incident, link and window
+  overlap simultaneously. Each result names the incident, both original
+  intervals and the exact assertion origins. This excludes manually
+  imported incidents with no such origins; it does not certify that every
+  declared derivation is a telemetry rule. Follow origins at their own
+  revisions, not by joining IDs to today's references.
+- `coverage` is partial if either selection is partial. A complete result
+  describes the visible graph links only. The command never fetches a URI,
+  grants external access or verifies external availability.
+
+For a reproducible local resolver and rule example, see
+[the external-store measurement](measurements/2026-12-31-c1-external.md).
+The optional Python fixture generates its own data; it cannot resolve the
+placeholder URIs in the A5 generated fleet.
 
 ## Tables and columns
 
