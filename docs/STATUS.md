@@ -133,6 +133,11 @@ The `weave-hardware` crate and CLI provide the
 - **`SeriesRef`.** A typed literal on an `hw:series` sensor attachment whose
   valid time is the referenced range. No raw samples are stored. References
   are selected by half-open range overlap.
+- **Experimental C1 links.** The [telemetry command](HARDWARE_MODEL.md#experimental-telemetry-links-c1)
+  reads one unit's series and derived incident links at a pinned revision.
+  External resolution and threshold-rule writes are demonstrated only in
+  a bounded [synthetic test](measurements/2026-12-31-c1-external.md).
+  No production resolver, accepted storage decision or sustained-rate claim.
 - **Importers.** CSV and JSON tables map to facts with IDs derived from each
   row's key. `Engine::reconcile_facts` (new, needs write authority) plans the
   asserts and corrections, which are written as A2 fact writes with claimed

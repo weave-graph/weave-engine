@@ -1,0 +1,48 @@
+{
+  "system": "Linux",
+  "machine": "x86_64",
+  "python": "3.12.16",
+  "pyarrow": "25.0.1",
+  "results": [
+    {
+      "format": "parquet",
+      "batches": 16,
+      "sensors": 8,
+      "samples": 524288,
+      "external_bytes": 3288228,
+      "graph_facts": 272,
+      "series_refs": 128,
+      "events": 72,
+      "seconds": 2.624222,
+      "stages_s": {
+        "external_append": 0.434282,
+        "graph_import": 0.446231,
+        "graph_read": 0.910536,
+        "resolve_and_derive": 0.407856,
+        "event_write": 0.424978
+      },
+      "samples_per_s": 199788.0,
+      "facts_per_s": 103.6
+    },
+    {
+      "format": "ipc",
+      "batches": 16,
+      "sensors": 8,
+      "samples": 524288,
+      "external_bytes": 11614464,
+      "graph_facts": 272,
+      "series_refs": 128,
+      "events": 72,
+      "seconds": 4.104189,
+      "stages_s": {
+        "external_append": 0.391655,
+        "graph_import": 0.797274,
+        "graph_read": 1.923316,
+        "resolve_and_derive": 0.433112,
+        "event_write": 0.558436
+      },
+      "samples_per_s": 127744.6,
+      "facts_per_s": 66.3
+    }
+  ]
+}

@@ -1,13 +1,17 @@
 //! `weave-hardware`: generate a fleet dataset, print the reference schema,
-//! and import CSV or JSON exports incrementally into a Weave store.
+//! import CSV or JSON exports and inspect authorized telemetry links.
 use serde_json::json;
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use weave_contract::Coverage;
 use weave_engine::{Engine, HostContext};
 use weave_hardware::generate::{generate, Config};
 use weave_hardware::import::{apply_updates, read_csv_dir, read_updates, Target};
-use weave_hardware::schema::graph_schema;
-use weave_hardware::table::parse_json_batch;
+use weave_hardware::mapping::node_id;
+use weave_hardware::query::{self, At, Read};
+use weave_hardware::schema::{graph_schema, UNIT};
+use weave_hardware::table::{parse_json_batch, parse_time};
 use weave_hardware::{error, import_batch, Result};
 
 const USAGE: &str = "\
@@ -20,11 +24,15 @@ USAGE:
                         (--csv DIR | --json FILE) [--source LABEL]
   weave-hardware apply-updates --db PATH --actor PRINCIPAL --graph GRAPH
                         --updates FILE
+  weave-hardware telemetry --db PATH --actor PRINCIPAL --graph GRAPH
+                        --revision REVISION --unit SERIAL --start TIME --end TIME
 
 `import` maps rows to facts with stable IDs and writes only new or changed
 facts; re-running an identical import writes nothing. `apply-updates` writes
 each line of an updates file as its own fact revision. The actor is trusted
-local authority and is granted write access to GRAPH only. Every command
+local authority. Import commands grant write access to GRAPH only. `telemetry`
+grants no writes: it selects overlapping SeriesRefs and derived incidents at
+one revision in [start, end), without opening any external URI. Every command
 prints one JSON object.
 ";
 
@@ -75,6 +83,89 @@ fn store(args: &mut Args) -> Result<(Engine, HostContext, Target)> {
     Ok((engine, host, Target::new(graph)))
 }
 
+/// Both reads must use the same immutable revision, not two successive heads.
+/// Keep the original ranges: overlaps are not new references or new digests.
+fn telemetry(mut args: Args) -> Result<serde_json::Value> {
+    let db = args.need("--db")?;
+    let actor = args.need("--actor")?;
+    let graph = args.need("--graph")?;
+    let unit = args.need("--unit")?;
+    let revision = args.need("--revision")?;
+    let start = parse_time(&args.need("--start")?)?;
+    let end = parse_time(&args.need("--end")?)?;
+    args.done()?;
+    if start >= end {
+        return Err(error("E_INTERVAL", "window end must exceed its start"));
+    }
+    if [&actor, &graph, &unit, &revision]
+        .iter()
+        .any(|s| s.trim().is_empty())
+    {
+        return Err(error("E_INPUT", "telemetry identifiers cannot be empty"));
+    }
+    if !Path::new(&db).is_file() {
+        return Err(error("E_INPUT", "telemetry requires an existing store"));
+    }
+    let host = HostContext::new(actor, Vec::<String>::new());
+    let mut engine = Engine::open(&db)?;
+    let at = At::Revision(revision);
+    let (series, mut coverage) = query::series_overlapping(
+        &mut engine,
+        &host,
+        &graph,
+        Some(&unit),
+        start,
+        Some(end),
+        &at,
+    )?;
+    let incidents = query::read(
+        &mut engine,
+        &host,
+        &Read {
+            graph: &graph,
+            branch: "main",
+            predicate: Some("hw:affected"),
+            to: Some(node_id(&UNIT, &unit)),
+            at,
+            ..Read::default()
+        },
+    )?;
+    if incidents.coverage == Coverage::Partial {
+        coverage = Coverage::Partial;
+    }
+    let nodes: BTreeMap<_, _> = incidents.graph.nodes.iter().map(|n| (&n.id, n)).collect();
+    let mut events = BTreeMap::new();
+    for edge in incidents.graph.edges {
+        if edge.derived_from.is_empty() {
+            continue;
+        }
+        let Some(node) = nodes.get(&edge.from) else {
+            coverage = Coverage::Partial;
+            continue;
+        };
+        // A relation can outlive a closed incident. Require simultaneous
+        // overlap of the node, its link and the requested window.
+        let mut lo = edge.valid_time.start;
+        let mut hi = edge.valid_time.end.unwrap_or(i64::MAX);
+        if let Some(range) = &node.valid_time {
+            lo = lo.max(range.start);
+            hi = hi.min(range.end.unwrap_or(i64::MAX));
+        }
+        if lo.max(start) < hi.min(end) {
+            events.insert(
+                edge.id,
+                json!({
+                    "incident": edge.from,
+                    "valid_time": edge.valid_time,
+                    "incident_valid_time": node.valid_time,
+                    "derived_from": edge.derived_from,
+                }),
+            );
+        }
+    }
+    Ok(json!({"series": series, "derived_incidents": events, "coverage": coverage}))
+}
+
 fn run(mut args: Args) -> Result<serde_json::Value> {
     if args.0.is_empty() || args.0.iter().any(|a| a == "--help" || a == "-h") {
         print!("{USAGE}");
@@ -82,6 +173,7 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
     }
     let command = args.0.remove(0);
     match command.as_str() {
+        "telemetry" => telemetry(args),
         "schema" => {
             args.done()?;
             Ok(serde_json::to_value(graph_schema())?)
