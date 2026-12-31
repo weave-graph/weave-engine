@@ -207,7 +207,9 @@ is measured at 10,000 and 1,000,000 revisions
   whole, within the read budget.
 - The read budget counts stored records an operator reads, including hidden
   ones, as every read does. Revision IDs change with hidden writes.
-- The change feed is pull only (push is C2).
+- The supported change feed is pull only. C2 has an opt-in
+  [local Rust callback experiment](DISPATCH.md#experimental-local-change-subscriptions-c2-6)
+  over the durable outbox, not a service subscription or connector.
 - Selecting the edges or attachments of a node scans every version recorded
   under it, so a node corrected very many times is slower to traverse.
 

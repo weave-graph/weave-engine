@@ -162,7 +162,7 @@ facts current, with measured throughput and bounded storage.
 | ID | Epic | Builds on | Summary |
 |---|---|---|---|
 | C1 | Telemetry ingestion and series linkage | new (#42) | A decision record on the series storage boundary, leaning toward keeping raw telemetry in external Parquet or a TSDB linked by `SeriesRef` rather than making Weave a time-series database; high-rate batch append; derived event, anomaly and aggregate facts linked to series ranges |
-| C2 | Change feed, event bus and connectors | E05 (#6) + E06 (#7), merged | Push subscriptions over the A3 change feed; ingestion connectors as adapters. The external-effect broker is deferred |
+| C2 | Change feed, event bus and connectors | E05 (#6) + E06 (#7), merged | Push subscriptions over the A3 change feed; ingestion connectors as adapters. [Local Rust callback experiment](DISPATCH.md#experimental-local-change-subscriptions-c2-6) only; connectors pending. The external-effect broker is deferred |
 | C3 | Incremental derivations | E07 (#8) | Continuously maintained rules, aggregates and embedding refreshes, checked against a full-recompute oracle |
 | C4 | Storage scale, retention and erasure | E14 (#15) | Partitioning, compaction, retention and erasure policies, backup, and a storage-backend decision record, with measured targets. A new backend implements the A2 storage abstraction |
 | C5 | Approximate vector index | new (#43) | An ANN index such as HNSW behind the A4 operator, with exact fallback, measured recall and permission-aware filtering |

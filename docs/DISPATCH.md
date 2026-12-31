@@ -16,3 +16,69 @@ Remaining E05/E06 work includes fine-grained event schemas/transaction ordinals,
 
 
 Completed-handler receipt retries recheck the current event source scope and every cached query result's current identity, descriptor and source-proof authority. A handler may have read graphs unrelated to the event, so event authorization alone is insufficient. The check runs in the receipt transaction and shares the operation read budget; stored result text is bounded in SQL before allocation. Receipt replay never reruns graph writes or external effects.
+
+## Experimental local change subscriptions (C2, #6)
+
+The native `weave-engine` feature `change-subscriptions-experiment` is **off
+by default**. It adds a trusted, synchronous Rust callback, not a background
+worker, network service, public protocol or ingestion connector. Use a fresh
+adapter ID per subscriber and branch. Installation is idempotent; changing
+the reader or scope requires another ID. Do not mix this ID with handler,
+actor or effect APIs, or open experimental stores with older builds.
+
+```rust
+use weave_engine::{Engine, HostContext, Result, SubscriptionScope};
+use weave_contract::traversal::ChangeEntry;
+
+fn start(engine: &Engine, host: &HostContext) -> Result<()> {
+    engine.install_change_subscription("meter-audit", SubscriptionScope {
+        graph_id: "meters".into(), branch_id: "main".into(),
+    }, host)?;
+    engine.set_adapter_state_for("meter-audit", "running", host)
+}
+
+fn tick(engine: &mut Engine, host: &HostContext,
+        accept: impl FnOnce(&[ChangeEntry]) -> Result<()>) -> Result<()> {
+    engine.push_changes_for("meter-audit", host, accept)
+}
+```
+
+- **Host responsibilities.** Call `start` once, then drive `tick` repeatedly
+  with the authenticated, fixed reader. Each tick examines a bounded outbox
+  page and processes at most one matching occurrence. No callback does **not**
+  mean caught up: the page might be unrelated, a lease outstanding, or an
+  occurrence wholly hidden. Keep errors and pump diagnostics host-private.
+  Invoke only a short, non-reentrant, local sink; it runs under the store's
+  writer lock. Do not wait on a remote system or write back through Weave.
+- **Contents.** Replay starts at the beginning of the retained local journal.
+  Each local commit is compared to its parent (empty for a root) through the
+  A3 `changes` implementation, not to today's head. A nonempty, complete set
+  of authorized assertions, corrections and retractions is pushed in A3
+  order. The sink never gets journal offsets, raw event or revision IDs as
+  envelope metadata, lease tokens or empty callbacks. The original handler
+  API still requires whole-graph visibility.
+- **Authority.** The lease transaction checks the installed principal and Read
+  permission. A separate write transaction checks them again, fences the
+  lease and computes both authorized states at the handoff's trusted time.
+  Retries recompute the entries rather than replaying a cached payload.
+  A newly hidden difference is consumed privately; later grants do not
+  backfill past a checkpoint. Start a new subscription for an authorized
+  replay. This is a feed of graph commits, not of ACL changes.
+- **At least once.** Return `Ok(())` only after durable acceptance. The cursor
+  and removal of the pending lease commit together. Errors or interruption
+  before that commit can cause redelivery after the 30-second lease; the
+  receiver must tolerate duplicates. After 20 attempts, `E_DEAD_LETTER`
+  blocks later work until the trusted operator resolves the failure and calls
+  `replay_handler_dead_letter`. This is not exactly-once delivery.
+- **Limits.** Local commits only. Imported acceptance events, unavailable
+  history, incomplete A3 coverage and over-budget differences stop delivery
+  rather than silently skipping a batch. No retention rebase, automatic
+  scheduler, timing side-channel guarantee or throughput target. No store or
+  wire format change. Phase B qualification and the rest of #6 remain open.
+
+Reproduce the focused tests, including child-process exits before acceptance,
+after durable acceptance but before checkpoint, and after checkpoint:
+
+```sh
+cargo test --locked -p weave-engine --features change-subscriptions-experiment --test change_subscription
+```
