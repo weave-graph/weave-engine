@@ -324,3 +324,7 @@ fn empty_probes_cost_recall_even_when_exact_fallback_fills_all_slots() {
     assert_eq!(with_fallback(&oracle, &control), oracle);
     assert_eq!(overlap(&oracle, &oracle), K);
 }
+
+// Test-only index experiment; no production ranking hook.
+#[path = "embedding_recall/projection.rs"]
+mod projection;
