@@ -500,3 +500,86 @@ The unit row above produces these two facts (the importer adds the
   filtered reads until the A3 `expand` and `changes` operators exist.
 - **Fixed model.** Properties outside the schema are rejected. Extending the
   model is a schema revision with a new mapping version.
+
+## Experimental local ingestion connector (C2, #6)
+
+The native `weave-hardware` feature `ingestion-connectors-experiment` is
+off by default. This is a trusted-local adapter experiment, not a network
+connector or a change to the existing CSV/JSON import commands. It addresses
+a different replay problem: an old export can revert a newer correction
+when passed to `import_batch`; an already acknowledged source record must not
+do so.
+
+Implement `connector::IngestionAdapter` to normalize one bounded message
+into the existing A5 `Update` type. The reference `UpdateJsonl` decoder reads
+one UTF-8 record of the existing `updates.jsonl` format. The host chooses the
+adapter, initialized A5 graph and branch, authenticated writer, stable stream
+name and stable source journal ID. No payload selects the target or principal.
+A stream is not a row's claimed provenance source (which may vary by record).
+
+```rust
+use weave_engine::{Engine, HostContext};
+use weave_hardware::{Result, Target};
+use weave_hardware::connector::{ingest, IngestOutcome, SourceBinding, UpdateJsonl};
+
+fn receive(engine: &mut Engine, host: &HostContext,
+           line: &[u8]) -> Result<IngestOutcome> {
+    ingest(engine, host, &Target::new("fleet"),
+        SourceBinding { stream: "maintenance-export", source: "synthetic-export-v1" },
+        &UpdateJsonl, line)
+}
+```
+
+- **Ordered, idempotent application.** Each stream starts at sequence 1.
+  A new event must be its next contiguous sequence. The existing mapping
+  and fact reconciliation produce assertions/corrections. A SHA-256 digest
+  binds the canonical A5 record (not whitespace or JSON object order).
+  Replays of the same sequence and normalized content return `Duplicate`,
+  with no graph writes. Changed content at that sequence is a conflict.
+  A different source binding, format revision, mapping revision or writer
+  cannot reuse the same stream on that target.
+- **Atomic checkpoint.** Each new event writes all mapped A5 facts, one
+  immutable receipt, and the stream's checkpoint in the same engine
+  `Write`, guarded by the observed head. These are ordinary graph-hosted
+  metadata attachments, not new SQLite tables, contract structures or A5
+  node/edge types. Receipt IDs are scoped by stream; the journal carries
+  only control metadata (not the record body). The checkpoint must match
+  the final receipt, the chain must be contiguous and digest-linked, and
+  the receipts' recorded writer and checkpoint time must agree with the
+  engine's provenance. Missing, inconsistent, invisible or altered state
+  fails closed rather than being repaired or skipped.
+- **Authorization.** Receipts and checkpoint are readable only by the
+  installed writer under the normal engine reader and graph permissions.
+  Every invocation uses existing engine Read/Write checks, even duplicate
+  acceptance. Domain facts retain the A5 mapping's own readers and claimed
+  provenance. A host must authorize the local source and its row readership
+  before feeding records; do not expose this trusted native API to arbitrary
+  clients. The receipt metadata and diagnostics are private control data.
+- **Acknowledgment.** Acknowledge the source only after `Committed` or
+  `Duplicate`. An interrupted write commits neither data nor receipt; a
+  crash after commit but before source acknowledgment redelivers as
+  `Duplicate`. Gaps and conflicts require host/source review; no automatic
+  retries or external side effects are performed.
+- **Bounded experiment.** One local record at a time: 1 MiB raw and normalized,
+  at most 4,096 mapped domain facts and 256 contiguous records per stream.
+  Names are 1–128 ASCII alphanumeric, dash, underscore or period. Use a
+  dedicated initialized target with a trusted source; the host must not
+  independently edit connector metadata, replace or rewind the branch,
+  mix old bulk exports into it, or compact history under this experiment.
+  The integrity checks detect inconsistent live edits, not a privileged host
+  replacing the entire journal and graph together. No storage-growth,
+  hostile-source, multi-stream concurrency or throughput qualification.
+  MQTT and HTTP adapters, transport acknowledgment, retention/rebase,
+  source credentials, and production service exposure remain out of scope.
+
+The deterministic test uses the real 24-record A5 fleet fixture, including
+maintenance, incidents and corrections. It compares ordinary-reader queries
+and every per-revision A3 change set against ordinary imports without
+receipts, exercises interruption at the engine write-transaction entry and
+after commit before source acknowledgment, and checks restart, duplicate
+and conflicting replay, wrong bindings, missing/altered checkpoints and
+failed writes.
+
+```sh
+cargo test --locked -p weave-hardware --features ingestion-connectors-experiment --test connector
+```

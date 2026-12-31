@@ -11,6 +11,8 @@
 //! - [`query`]: helpers that answer fleet questions with existing operators.
 //!
 //! The reference is `docs/HARDWARE_MODEL.md`.
+#[cfg(feature = "ingestion-connectors-experiment")]
+pub mod connector;
 pub mod generate;
 pub mod import;
 pub mod mapping;

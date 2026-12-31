@@ -160,6 +160,11 @@ reader who can see the whole revision (ADR-0002); restricted readers use the
 A3 `as_of` expression, which reads the visible subset as known at a time. Series overlap is filtered after an indexed
 read, not indexed itself. The importer writes no embeddings; the caller
 embeds notes as embedding facts (see `tests/fleet_hybrid.rs`).
+The opt-in C2 [local connector experiment](HARDWARE_MODEL.md#experimental-local-ingestion-connector-c2-6)
+adds ordered, atomic, digest-bound A5 update replay through the Rust host
+without changing ordinary imports. It is bounded to 256 source events per
+stream. It is not a network/production connector.
+
 ## Traversal, time travel and change sets (A3)
 
 Protocol 0.23.0 adds three graph expressions
