@@ -6,6 +6,49 @@ For implementation status and platform verification, read [status](../STATUS.md)
 This directory preserves earlier workloads as historical evidence; their sizes
 and timing boundaries differ from the current science workload.
 
+## Recall@10 calibration (C5, #43)
+
+[Run on 31 December 2026](embedding-recall-control-2026-12-31.json):
+**36/80 hits (0.45)** for a deliberately lossy candidate control. Every
+query returned ten results, so an underfill fallback alone would not have
+detected the misses. This is a check of the measurement, **not** recall
+of an engine ANN index. Both A4 plans still return `exactness: exact`
+within their respective scopes. No runtime, schema or protocol change.
+
+```sh
+WEAVE_C5_VECTORS=512 WEAVE_C5_QUERIES=8 \
+  cargo test --locked -p weave-engine --test embedding_recall -- --nocapture
+```
+
+[Workload](../../crates/weave-engine/tests/embedding_recall.rs): A2 writes
+one synthetic 16-D cosine vector per node to temporary SQLite, with a
+separate random stream for held-out queries. Every fourth vector is private
+to another reader. Row *i* is valid starting at *i* mod 100; queries alternate
+`valid_at` 99 and 49. Both plans read the same recorded state as the same
+reader. The oracle is whole-space A4 `nearest`. The control uses A3 `expand`
+as the A4 candidate set: probe the signs of the first
+`min(16, floor(log2(N/16)))` components and all one-bit neighbors. All bucket
+nodes exist up front. Membership edges copy each vector's readers and
+validity. These edges are synthetic fixtures, not a general indexing policy.
+
+Raw recall is the number of distinct embedding IDs in both top tens, summed
+over queries and divided by 10 × query count. Underfilled probes count as
+misses for missing slots; simulated exact fallback is reported separately.
+Partial coverage or duplicate hits fail the test. An exhaustive regeneration
+checks ranks, IDs and scores using the contract distance without reading
+membership edges. Separate cases test empty probes and two recorded states
+differing only by a hidden exact match and its membership, including a
+second reader and both boundaries of a half-open validity interval.
+
+Normal tests use 256 vectors and two queries. The arguments above allow
+256–10,000,000 vectors and 1–128 queries. Large runs need a separately sized
+temporary volume (three facts per vector plus buckets) and a full scan per
+query. Sixteen dimensions keep even 10M vectors below A4's scan budget;
+this does not model high-dimensional text embeddings. Neither 1M nor 10M
+was measured here. C5 still needs an opt-in index with exact fallback,
+incremental maintenance, permission and time checks on that path, and a
+predeclared recall threshold evaluated at both sizes.
+
 ## Authenticated service (B3)
 
 [Service load, 20 October 2026](service-load-2026-10-20.json) was recorded
