@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genuine store-29 upgrade to the store-30 fact store (A2, ADR-0004 section 10).
+"""Genuine store-29 upgrade to the current store (A2, ADR-0004 section 10).
 
 A store-29 `weave-engine` binary populates a store with snapshot revisions
 and records pinned query results. The current `storage_probe` is then killed
@@ -10,11 +10,12 @@ the old binary) and after it. Afterwards:
 - every pre-migration revision row is byte-identical;
 - every pinned query returns byte-identical results, apart from the
   producing engine's protocol `version` field;
-- the fact-store tables exist and are empty.
+- the fact-store and review tables exist and are empty.
 """
 import argparse, json, re, sqlite3, subprocess, tempfile
 from contextlib import closing
 from pathlib import Path
+from retention_migration import tables_added
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,9 +28,6 @@ def store_marker():
 def contract_version():
     source = (ROOT / "crates/weave-contract/src/lib.rs").read_text()
     return re.search(r'pub const VERSION: &str = "([^"]+)";', source).group(1)
-
-
-FACT_TABLES = {"fact_lines", "fact_revisions", "fact_log", "fact_index", "fact_checkpoints"}
 
 
 def main():
@@ -109,7 +107,8 @@ def main():
 
         before = run_queries(a.old_cli)
         marker, tables, revisions, events = rows()
-        assert marker == 29 and not tables & FACT_TABLES, marker
+        added = tables_added(29, store_marker())
+        assert marker == 29 and not tables & added, marker
 
         # Process kill before the schema commit: still a complete store 29.
         r = subprocess.run([str(a.storage.resolve()), str(db), "crash", "20"], capture_output=True, timeout=60)
@@ -122,10 +121,10 @@ def main():
         assert r.returncode == 83, r
         upgraded, new_tables, new_revisions, new_events = rows()
         assert upgraded == store_marker(), upgraded
-        assert new_tables == tables | FACT_TABLES
+        assert new_tables == tables | added
         assert new_revisions == revisions and new_events == events
         with closing(sqlite3.connect(db)) as c:
-            for table in FACT_TABLES:
+            for table in added:
                 assert c.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
 
         # The store-29 binary refuses the upgraded store.
@@ -145,7 +144,7 @@ def main():
         report = {"profile": "native-fact-store-migration/1", "result": "passed", "old_marker": 29, "new_marker": store_marker(),
                   "pinned_revisions": len(pins), "pinned_queries": compared, "process_deaths": 2,
                   "checks": ["kill before schema commit leaves store 29 readable by the old binary",
-                             "kill after schema commit leaves a complete current store with empty fact tables",
+                             "kill after schema commit leaves a complete current store with empty fact and review tables",
                              "old binary refuses the current store with E_STORAGE_VERSION",
                              "revision and event rows unchanged",
                              "pinned query results byte-identical except result.version"]}

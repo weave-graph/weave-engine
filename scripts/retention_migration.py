@@ -14,6 +14,7 @@ def assert_retention_baseline(path,marker):
     assert_actor_disposition_baseline(path,marker)
     assert_causal_dispatch_baseline(path,marker)
     assert_fact_store_baseline(path,marker)
+    assert_review_baseline(path,marker)
     if marker<22:
         assert not retention_tables(path);return
     assert retention_tables(path)==RETENTION_TABLES
@@ -114,3 +115,59 @@ def assert_fact_store_baseline(path,marker):
         # Migration rewrites no snapshot revision into fact revisions.
         for (revision,data) in c.execute("SELECT revision,data FROM revisions"):
             assert revision.startswith('fact:sha256:') or data is not None
+
+
+REVIEW_TABLES = frozenset(("review_policies", "review_proposals", "review_versions",
+                           "review_votes", "review_decisions"))
+
+
+def assert_review_baseline(path, marker):
+    """Review is opt-in. No policies, proposals or decisions can appear on upgrade."""
+    with closing(sqlite3.connect(path)) as c:
+        present = {name for (name,) in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'review_*'"
+        )}
+        expected = REVIEW_TABLES if marker >= 33 else set()
+        assert present == expected, present ^ expected
+        for name in expected:
+            assert c.execute(f"SELECT count(*) FROM {name}").fetchone()[0] == 0, name
+
+
+# Keep the independent schema delta in one place for the historical controllers.
+# Store 31 (embeddings) and 32 (registry) were marker-only upgrades.
+SCHEMA_ADDITIONS = {
+    17: {"governed_effect_bindings", "governed_effect_receipts", "governed_effect_context"},
+    19: {"head_observations"},
+    22: RETENTION_TABLES,
+    23: LIFECYCLE_TABLES,
+    24: COMPILED_LIFECYCLE_TABLES,
+    25: COMPILED_REBUILD_TABLES,
+    26: RECORDED_ACTOR_TABLES,
+    27: ACTOR_LIFECYCLE_TABLES,
+    28: ACTOR_DISPOSITION_TABLES,
+    29: CAUSAL_DISPATCH_TABLES,
+    30: FACT_STORE_TABLES,
+    33: REVIEW_TABLES,
+}
+
+
+def tables_added(old_marker, new_marker):
+    """Exact additions for a store-16 or later fixture, up to the target marker."""
+    assert 16 <= old_marker <= new_marker
+    return {table for version, tables in SCHEMA_ADDITIONS.items()
+            if old_marker < version <= new_marker for table in tables}
+
+
+def assert_lifecycle_upgrade(before, after, new_marker):
+    """Populated store 22–28 snapshots retain every schema and row, not just journals."""
+    assert 22 <= before["marker"] <= 28
+    assert after["marker"] == new_marker
+    added = tables_added(before["marker"], new_marker)
+    old, new = before["tables"], after["tables"]
+    assert added.isdisjoint(old)
+    assert set(new) == set(old) | added, set(new) ^ (set(old) | added)
+    assert {name: new[name] for name in old} == old
+    # Dispatch has a backfill and facts have separate migration checks. All
+    # newly introduced lifecycle and review journals must start empty.
+    for name in added - CAUSAL_DISPATCH_TABLES - FACT_STORE_TABLES:
+        assert new[name]["rows"] == [], name
