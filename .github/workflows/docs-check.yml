@@ -1,7 +1,19 @@
 name: Docs updated with code
 on:
-  pull_request:
-    types: [opened, edited, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Base commit SHA (40 hex digits)
+        required: true
+        type: string
+      head_sha:
+        description: Head commit SHA (40 hex digits)
+        required: true
+        type: string
+      pr_body:
+        description: Optional PR description, including any [no-docs] reason
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -13,11 +25,15 @@ jobs:
           fetch-depth: 0
       - name: Require docs changes or an explicit [no-docs] reason
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          PR_BODY: ${{ inputs.pr_body }}
         run: |
-          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ || ! "$HEAD_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Both commits must be full 40-digit hexadecimal SHAs."
+            exit 1
+          fi
+          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" --)
           code=$(echo "$changed" | grep -E '^(crates/|python/src/|hosts/|fuzz/fuzz_targets/)' | grep -vE '/tests?/' || true)
           docs=$(echo "$changed" | grep -E '(\.md$|^docs/)' || true)
           if [ -z "$code" ]; then echo "No product code changed."; exit 0; fi

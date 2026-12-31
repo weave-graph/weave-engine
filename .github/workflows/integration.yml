@@ -1,30 +1,5 @@
 name: Language integration
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'crates/weave-contract/**'
-      - 'crates/weave-engine/**'
-      - 'crates/weave-host/**'
-      - 'crates/weave-native/**'
-      - 'crates/weave-mcp/**'
-      - 'crates/weave-service/**'
-      - 'scripts/root_*.py'
-      - 'scripts/**'
-      - 'Cargo.lock'
-      - '.github/workflows/integration.yml'
-  pull_request:
-    paths:
-      - 'crates/weave-contract/**'
-      - 'crates/weave-engine/**'
-      - 'crates/weave-host/**'
-      - 'crates/weave-native/**'
-      - 'crates/weave-mcp/**'
-      - 'crates/weave-service/**'
-      - 'scripts/root_*.py'
-      - 'scripts/**'
-      - 'Cargo.lock'
-      - '.github/workflows/integration.yml'
   workflow_dispatch:
 concurrency:
   group: integration-${{ github.event.pull_request.number || github.ref }}

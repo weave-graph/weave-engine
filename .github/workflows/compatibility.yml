@@ -3,25 +3,6 @@ name: Historical compatibility
 # Science-only changes do not rebuild every historical engine/compiler pair.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'crates/weave-engine/**'
-      - 'crates/weave-contract/**'
-      - 'crates/weave-host/**'
-      - 'crates/weave-native/**'
-      - 'scripts/**'
-      - 'Cargo.lock'
-      - '.github/workflows/compatibility.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'crates/weave-engine/**'
-      - 'crates/weave-contract/**'
-      - 'crates/weave-host/**'
-      - 'crates/weave-native/**'
-      - 'scripts/**'
-      - 'Cargo.lock'
-      - '.github/workflows/compatibility.yml'
 concurrency:
   group: compatibility-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true

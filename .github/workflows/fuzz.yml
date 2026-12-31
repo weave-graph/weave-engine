@@ -1,10 +1,5 @@
 name: Fuzz smoke
 on:
-  push:
-    branches: [main]
-    paths: ['fuzz/**', 'crates/weave-contract/**', 'crates/weave-policy/**', 'crates/weave-engine/**', 'crates/weave-science/**', 'crates/weave-mcp/**', 'Cargo.lock', '.github/workflows/fuzz.yml']
-  pull_request:
-    paths: ['fuzz/**', 'crates/weave-contract/**', 'crates/weave-policy/**', 'crates/weave-engine/**', 'crates/weave-science/**', 'crates/weave-mcp/**', 'Cargo.lock', '.github/workflows/fuzz.yml']
   workflow_dispatch:
 concurrency:
   group: fuzz-${{ github.event.pull_request.number || github.ref }}

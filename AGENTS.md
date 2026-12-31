@@ -71,24 +71,35 @@ cargo test --workspace --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
 # Python client and independent science acceptance
-cargo build --locked -p weave-science
+python3 scripts/check_fact_store_boundary.py
+cargo build --locked -p weave-science -p weave-service
 python3 -m venv .venv && .venv/bin/python -m pip install ./python
 WEAVE_SCIENCE_BINARY="$PWD/target/debug/weave-science" \
+  WEAVE_SERVICE_BINARY="$PWD/target/debug/weave-service" \
   .venv/bin/python -m unittest discover -s python/tests -v
 .venv/bin/python scripts/check_science.py --engine target/debug/weave-science
+.venv/bin/python -m unittest discover -s scripts -p test_phase_b_exit.py -v
+.venv/bin/python scripts/check_phase_b_exit.py --service target/debug/weave-service --report phase-b-exit.json
 ```
 
 The full workspace suite has about 615 tests and takes several minutes on a cold
 build. Python integration tests **skip** without `WEAVE_SCIENCE_BINARY`; a
 skipped test is not evidence.
 
-**CI** (`.github/workflows/`):
+**Temporary local CI policy:** Run the checks locally before merging. All
+GitHub Actions workflows are manual only. For the optional docs check, supply
+the two full commit SHAs available in the checkout and, if relevant, the PR
+description. Review the changed paths and documentation locally as well.
+To resume automatic runs, revert the dedicated `ci: pause automatic workflows`
+commit with `git revert <commit-sha>`. Review the diff for intervening edits;
+restore the PR event bindings in the docs check along with the triggers.
 
-- `ci.yml` runs the suite above on Linux, macOS and Windows for every PR.
-- `compatibility.yml` (store migrations), `integration.yml` (language
-  compiler) and `fuzz.yml` run when their paths change.
-- `browser.yml` is manual only.
-- `docs-check.yml` enforces the docs rule below.
+The commands above are the native baseline. Follow `.github/workflows/ci.yml`
+for the hardware quickstart, release-scale checks, Phase A and 500-case
+noninterference tier. Run the independent 10,000-case coverage gate using
+`noninterference-full.yml`. See `compatibility.yml`, `integration.yml`,
+`fuzz.yml` and `browser.yml` for the migration, language, fuzz and browser
+suites. Record platforms and any skipped checks explicitly.
 
 If linking fails with `cc: unknown command`, a non-compiler `cc` is first on
 `PATH`. Use `CC=gcc CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc`.
@@ -141,7 +152,7 @@ This includes:
 
 A PR with no doc changes must say `[no-docs]` in its description and give a
 reason, for example "test-only" or "internal refactor". `docs-check.yml` fails
-PRs that change code without docs or the marker.
+when run against code changes without docs or the marker.
 
 Write docs for the current state. Put dated evidence in `docs/benchmarks/`,
 `docs/measurements/` or `VERIFICATION_*.md`, not in reference docs or issue

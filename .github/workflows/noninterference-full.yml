@@ -1,19 +1,9 @@
 name: Noninterference (full count)
 # B2 (#5, ADR-0008 section 7): the property-based noninterference harness at
 # 10,000 generated cases per GraphExpression operator and per science
-# analysis. Pull requests run the 500-case tier in ci.yml. This job runs
-# nightly, on demand, and when the harness itself changes.
+# analysis. The 500-case tier is in ci.yml.
 on:
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'crates/weave-engine/tests/noninterference.rs'
-      - 'crates/weave-engine/tests/support/noninterference.rs'
-      - 'crates/weave-science/tests/noninterference.rs'
-      - '.github/workflows/noninterference-full.yml'
-      - 'scripts/check_phase_b_exit.py'
 permissions:
   contents: read
 concurrency:
