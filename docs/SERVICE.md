@@ -205,7 +205,7 @@ also in the audit entry and the log line of the request.
 
 | Endpoint | Who | Does |
 |---|---|---|
-| `GET /v1/health` | any principal | `{"status": "ok", "service", "version", "protocol"}`. The only registered tenant operation not audited |
+| `GET /v1/health` | any principal | Returns `status: ok`, `service`, `version` and `protocol`. The only registered tenant operation not audited |
 | `GET /v1/whoami` | any principal | the caller's tenant, principal, `administrator` and `agent` flags, `on_behalf_of`, credential ID and expiry |
 | `GET /v1/manifest` | any principal | the caller's visible manifest, `weave-visible/1` of weave-language `docs/PERMISSIONS.md`: `{"format", "principal", "graphs": [{"graph_id", "permission", "branches"}], "reader_groups"}`. `graphs` are the graphs it can discover; `reader_groups` are exactly the groups a write by it may name. Embedding spaces and schemas are omitted (unknown to the compiler) |
 | `POST /v1/execute` | any principal | run a core v1 `Program` (below) |

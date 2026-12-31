@@ -74,13 +74,11 @@ local process to the network. Its trust model:
   files controls the service; backups must be protected like credentials.
 - **Untrusted:** every network client. A client is authenticated by an
   API token, a configured OIDC bearer token, or signed admission on its
-  dedicated route. The verified
-  credential decides the caller's tenant and principal; request-supplied
-  target IDs never select the caller's identity. The principal must be an
-  active user, or an active agent with an active ownership chain and an
-  unexpired delegation, of its tenant's registry for tenant operations;
-  the registry then authorizes those operations exactly as in a local registry
-  store. Missing, invalid, expired or revoked credentials receive a uniform
+  dedicated route. The verified credential decides the caller's tenant and principal; request-supplied
+  target IDs never select the caller's identity. For tenant operations, the registry requires an
+  active user or an active agent with an active ownership chain and an
+  unexpired delegation. It applies the same authorization rules as a local
+  registry store. Missing, invalid, expired or revoked credentials receive a uniform
   `401` on ordinary routes, including unknown ones. This is not a transport
   failure or timing guarantee.
 - **Secrets.** API tokens are 256 random bits, shown once and stored only as
