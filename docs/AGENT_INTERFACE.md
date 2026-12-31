@@ -7,7 +7,7 @@ Agents write and query shared Weave knowledge through a standard
 authentication, tenancy and audit as the rest of its API
 ([SERVICE.md](SERVICE.md)). It extends the read-only local
 [preview](MCP_PREVIEW.md) (A7) with writes, identity, a schema tool and a
-sandboxed compiler for Weave language source.
+resource-bounded compiler child process for Weave language source.
 
 **Surface.** The authenticated catalog (1.1.0) has fourteen tools, agent identity
 and provenance on every write, the data/code boundary, revocation on the
@@ -83,12 +83,13 @@ never in a prompt. Revoke it with `DELETE /v1/tokens/{token_id}`.
 
 ## Identity and authority
 
-- **The principal comes from the credential.** Every message is an
-  authenticated request (API token or OIDC bearer token). The token decides
-  the tenant and the principal; no header, path or tool argument names
-  either. An agent token authenticates the agent, with at most its owner's
-  current authority narrowed by its delegation ([REGISTRY.md](REGISTRY.md#agents)).
-- **Checked on every call.** Nothing is cached between messages. Revoking
+- **The principal comes from the credential.** An admitted message is an
+  authenticated tenant operation (API token or OIDC bearer token). The
+  verified credential selects the caller's tenant and principal, not any
+  request-supplied target identity. An agent token authenticates the agent,
+  with at most its owner's current authority narrowed by its delegation
+  ([REGISTRY.md](REGISTRY.md#agents)).
+- **Checked on every admitted call.** Registry authority is checked again. Revoking
   the token, suspending or retiring the agent or its owner, expiring its
   delegation or removing a membership applies to the next tool call: a lost
   credential fails with the uniform `401 E_UNAUTHENTICATED`, and lost
@@ -250,11 +251,14 @@ fails `E_UNSUPPORTED`.
   graph. To run a plan, send `artifacts.program` to `POST /v1/execute` (or
   `AgentClient.execute`), where it is admitted, authorized, counted against
   quotas and audited like any other program.
-- **Sandbox.** The compiler is a child process with an empty environment, a
-  fresh empty working directory removed afterwards, no stderr, a 10 s
-  wall-clock limit (the whole process group is killed), and at most 16 MiB
-  of output; on Unix also a CPU-time limit and no file writes, and on Linux
-  a 2 GiB address-space limit. A compiler that fails, times out or answers
+- **Process bounds.** The compiler runs with an empty environment, a fresh
+  working directory removed afterwards, discarded stderr, a 10 s timeout and
+  at most 16 MiB of output. On Unix timeout kills the child process group;
+  Unix also sets CPU, file-size (zero) and core-dump (zero) resource limits,
+  and Linux sets a 2 GiB address-space limit. On Windows only the child timeout
+  and output cap apply. These are resource bounds, not a filesystem or network
+  sandbox. Configure only a trusted binary and use OS-level isolation where
+  required by the deployment. A compiler that fails, times out or answers
   out of bounds is `E_COMPILER`.
 
 ## Python SDK
@@ -289,7 +293,8 @@ are each tool's `result`, untrusted data. Failures raise `AgentError` with
 the stable `code` (`E_QUOTA`, `E_UNAUTHENTICATED`, `E_MCP_INPUT`,
 `E_DERIVED_READERS`, ...), the HTTP `status` and `retry_after`.
 `python/tests/test_agent.py` runs the issue's scenario against a real
-service when `WEAVE_SERVICE_BINARY` is set (CI sets it).
+service when `WEAVE_SERVICE_BINARY` is set (the manual native workflow sets it;
+set it locally too).
 
 ## Results are data, not instructions
 
@@ -304,20 +309,22 @@ The interface keeps it on the data side:
   in `error.message`) in an envelope marked `"trust": "untrusted_data"`
   with a fixed notice, as `structuredContent` and as the same JSON in one
   text block.
-- Reading never writes. Each request is one JSON-RPC message with one
-  response; a message never carries another, and no content is parsed as a
+- Reading never mutates graph facts; the operation can record audit data.
+  Each request is one JSON-RPC message with one response; a message never carries another, and no content is parsed as a
   message, a program or a tool call.
 - Tool arguments are closed types: there is no field for a principal, a
   writer, a grant, a record ID or a reader list on a record, and
-  visibility must be stated. Text an agent mistakes for an instruction can
-  at most make the agent call a tool with its own, already limited,
-  authority, which the registry checks again and the audit log records.
+  visibility must be stated. Text an agent mistakes for an instruction may cause downstream actions.
+  A subsequent Weave tool call still runs under the caller's own authority,
+  which the registry checks again and the audit log records. The service
+  does not control an agent's external tools or its decision to use them.
 
 ## Quotas
 
-Every MCP message counts against the principal's request rate, and every
-fact submitted by `assert_fact`, `retract_fact` or `propose` counts against its
-fact-write quota ([SERVICE.md](SERVICE.md#quotas-and-rate-limits)). Agents
+Every admitted MCP message that reaches quota admission counts against
+the principal's request rate. Each fact change in a committed write or
+successfully submitted proposal version counts against its fact-write quota
+([SERVICE.md](SERVICE.md#quotas-and-rate-limits)). Agents
 get 600 requests per minute and 10,000 fact writes per hour unless the
 operator sets otherwise. A message over the request rate gets HTTP `429`
 `E_QUOTA` with `Retry-After`; a write over the quota is an `isError` result
@@ -326,8 +333,10 @@ agent its own limits and use.
 
 ## Audit
 
-Each message is one audited request ([SERVICE.md](SERVICE.md#audit)). Tool
-calls record the operation `mcp.<tool>` (for example `mcp.assert_fact`),
+Each MCP message admitted to tenant execution is audited
+([SERVICE.md](SERVICE.md#audit)). Transport, authentication, header and body
+admission failures are outside that guarantee. Tool calls record the
+operation `mcp.<tool>` (for example `mcp.assert_fact`),
 the facts written or read, and a failed tool call's error code as a
 `denied` or `error` outcome. Other messages record `mcp.initialize`,
 `mcp.tools_list`, `mcp.ping`, `mcp.notification`, `mcp.unknown_tool`,
@@ -397,12 +406,14 @@ codes for clients" table. The interface adds:
 - Stdio-only MCP clients need an HTTP bridge; the local `weave-mcp` binary
   stays the read-only preview over a local store.
 - Revision IDs hash every fact, so hidden writes change the revision IDs a
-  caller sees (a declared channel, as in every interface), never its facts,
-  counts, rankings or errors.
-- Derived facts are restricted as the engine propagates restrictions today
-  (an embedding is restricted by its own readers). Write-time propagation
-  and release policies are B2
-  ([#5](https://github.com/weave-graph/weave-engine/issues/5)).
+  caller sees (a declared channel). Other exceptions, including whole-revision
+  unavailable errors and budget exhaustion, are listed in
+  [SECURITY.md](../SECURITY.md#noninterference-and-its-declared-channels).
+- Engine-derived records carry input restrictions. Protocol 1.2.0+ enforces
+  declared evidence restrictions on writes, including embeddings of restricted
+  text, and explicit release policies can authorize bounded declassifications
+  ([ADR-0008](architecture/ADR-0008-write-time-propagation-and-release-policies.md)).
+  This does not detect undeclared copies or replace operator classification.
 - `compile` runs inside the request, so a compilation holds its tenant's
   one-at-a-time queue for up to its 10 s limit; the request rate bounds how
   often an agent can do that. On Windows only the time and output limits
