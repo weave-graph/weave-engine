@@ -8,6 +8,10 @@ The goals are in [VISION.md](../VISION.md). The evidence behind the decisions is
 in the [17 October audit](AUDIT_2026-10-17.md). The proposed GitHub issue changes
 and full issue texts are in [ROADMAP_PROPOSAL.md](ROADMAP_PROPOSAL.md).
 
+> **Paused on 2026-10-21.** Phase A is released as v1.0.0, and B1–B3 are done.
+> B4, B5 and B6 are in progress or not started. The exact state, open blockers
+> and resume steps are in [RESUME.md](RESUME.md).
+
 ## Why reorganize
 
 The existing epics E01–E15 and L0–L7 follow the original white papers, which
@@ -137,7 +141,7 @@ protection, audit and optional review.
 | B1 | Principals, groups and agent identities | new (#38), split from E04 (#5) | A principal registry for users, groups, teams and agents (each owned by a principal, with narrowed delegated scope); group-resolved readers; graph-level ACLs; the Discover permission; membership revocation. **Complete:** registry, groups, agents with delegated scope, ACLs, Discover and revocation (protocol 1.1.0, store 32) |
 | B2 | Derived-fact leakage protection | E04 (#5) | Write-time restriction propagation; influence on analytics, kNN results and embeddings; release policies; a property-based noninterference harness covering every operator. **Complete:** ADR-0008; a noninterference harness over every operator and science analysis (500 cases per PR, 10,000 nightly); write-time propagation (protocol 1.2.0); persisted analytics and rankings with their inputs' restrictions; audited k-threshold release policies |
 | B3 | Authenticated Weave service | new (#39) | A long-running server with authentication mapped to principals; tenant isolation by one store per tenant (row-level tenant keys only if later needed); a read and write audit log, and reuse of signed admission for agent capabilities. **Complete:** `weave-service` with TLS, user and agent API tokens, OIDC, signed admission for agent capabilities, one store per tenant, a read/write audit log, minted IDs and a published 50-client load measurement |
-| B4 | Agent interface (MCP and SDK) | new (#40) | Extends the A7 preview into the full write-capable interface: tools to assert, retract, query, time travel, ask what changed, run hybrid search and explain. Facts are stamped with agent identity and method; quotas; a data/code boundary against injected content. **In progress:** part 1 serves all nine tools over MCP at `weave-service` `POST /v1/mcp` with identity, provenance, the data/code boundary and audit ([guide](AGENT_INTERFACE.md)); quotas and the Python SDK follow |
+| B4 | Agent interface (MCP and SDK) | new (#40) | Extends the A7 preview into the full write-capable interface: tools to assert, retract, query, time travel, ask what changed, run hybrid search and explain. Facts are stamped with agent identity and method; quotas; a data/code boundary against injected content. **In progress:** part 1 serves all nine tools over MCP at `weave-service` `POST /v1/mcp` with identity, provenance, the data/code boundary and audit ([guide](AGENT_INTERFACE.md)); part 2 adds per-principal quotas and rate limits; the Python SDK follows |
 | B5 | Optional review of shared knowledge | E11 (#12) | **Last in Phase B.** Agents propose into a team graph and reviewers accept; personal graphs publish immediately; reuses the existing governance. **In progress:** part 1 adds per-graph review modes, digest-bound M-of-N review on registry authority, predecessor-approved policy changes and review provenance in the engine (protocol 1.3.0, store 33, [guide](REVIEW.md)); the service and MCP surface follows |
 | B6 | Phase B acceptance | new (#41) | An integrated multi-team, multi-agent scenario with leakage tests |
 
